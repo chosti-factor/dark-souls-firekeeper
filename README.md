@@ -3,6 +3,9 @@
 A param editor and mod merger for FromSoftware games. Dark Souls Remastered for now;
 Dark Souls II, III and Elden Ring are planned (see `firekeeper/games.py`).
 
+**Status:** 0.1.0, first public release. Works with Dark Souls Remastered (Steam) and
+Vortex-managed mods. See the [changelog](CHANGELOG.md).
+
 - **Editor**: open any `.parambnd.dcx` or `.emevd.dcx` from the game or your Vortex mods.
   Params show real field names, descriptions and dropdowns; anything a mod changed
   from vanilla is highlighted. Edit values, duplicate/rename/delete/revert rows, save.
@@ -80,3 +83,12 @@ python -m unittest -v
 ```
 
 Uses the real game and mod files on this PC and skips what it can't find.
+
+## Roadmap
+
+- Item, weapon and armour names in item-lot and shop rows (from the game's text files). *Medium priority*
+- Dark Souls III and Elden Ring support (encrypted regulation files, newer formats). *Planned*
+- Dark Souls II: Scholar of the First Sin support. *Planned*
+
+Suggestions from players are marked **(Player feedback)** when they come in.
+
