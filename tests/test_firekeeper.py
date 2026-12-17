@@ -1,0 +1,156 @@
+"""Checks against real game and mod files. Run:  python -m unittest -v
+
+Tests skip themselves when the files they need aren't on this PC.
+Paths come from settings.json (or auto-detection), like the app.
+"""
+import glob
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from firekeeper import documents, merge, refdata, workspace  # noqa: E402
+from firekeeper.formats import bnd3, dcx, emevd, param, paramdef  # noqa: E402
+
+S = workspace.load_settings()
+WS = workspace.Workspace(S)
+TARGETS = WS.targets() if S["game_dir"] else {}
+PX = paramdef.Paramdex(refdata.paramdex_dir(S["game"]))
+
+
+def vanilla(target):
+    info = TARGETS.get(target)
+    return info and info["vanilla"]["path"]
+
+
+def sources(target):
+    return [s for s in TARGETS.get(target, {}).get("sources", [])]
+
+
+GP = "param/GameParam/GameParam.parambnd.dcx"
+EV = "event/common.emevd.dcx"
+
+
+@unittest.skipUnless(vanilla(GP), "vanilla GameParam not found")
+class ParamFormats(unittest.TestCase):
+    def test_archive_roundtrip_is_byte_identical(self):
+        payload, info = dcx.decompress(documents.read_bytes(vanilla(GP)))
+        self.assertEqual(bnd3.BND3.read(payload).write(), payload)
+        self.assertEqual(dcx.decompress(dcx.compress(payload, info))[0], payload)
+
+    def test_every_param_rebuilds_with_same_content(self):
+        for path in [vanilla(GP)] + [s["path"] for s in sources(GP)]:
+            b = documents.ParamBundle(path, paramdex=PX)
+            for name in b.names:
+                p = b.get(name)
+                q = param.Param.read(p.write(), p.row_size)
+                self.assertEqual([(r.id, r.name_raw, bytes(r.data)) for r in p.rows],
+                                 [(r.id, r.name_raw, bytes(r.data)) for r in q.rows], f"{path}:{name}")
+
+    def test_untouched_bundle_saves_identically(self):
+        raw = documents.read_bytes(vanilla(GP))
+        b = documents.ParamBundle(vanilla(GP), paramdex=PX)
+        self.assertEqual(dcx.decompress(b.to_bytes())[0], dcx.decompress(raw)[0])
+
+    @unittest.skipUnless(PX.available, "Paramdex not imported")
+    def test_definitions_match_row_sizes(self):
+        b = documents.ParamBundle(vanilla(GP), paramdex=PX)
+        for name in b.names:
+            p = b.get(name)
+            d = PX.get(p.param_type)
+            self.assertIsNotNone(d, name)
+            self.assertEqual(d.row_size, p.row_size, name)
+
+    @unittest.skipUnless(PX.available, "Paramdex not imported")
+    def test_field_write_read_is_lossless(self):
+        b = documents.ParamBundle(vanilla(GP), paramdex=PX)
+        for name in ("SpEffectParam", "EquipParamWeapon", "NpcParam"):
+            p = b.get(name)
+            d = PX.get(p.param_type)
+            for row in p.rows[:300]:
+                buf = bytearray(row.data)
+                for f in d.fields:
+                    if f.editable:
+                        f.write(buf, f.read(buf))
+                self.assertEqual(bytes(buf), bytes(row.data), f"{name} row {row.id}")
+
+
+class EventFormats(unittest.TestCase):
+    def test_event_files_roundtrip(self):
+        files = []
+        for t, info in TARGETS.items():
+            if ".emevd" in t:
+                files += [s["path"] for s in info["sources"]]
+                if info["vanilla"]["path"]:
+                    files.append(info["vanilla"]["path"])
+        if not files:
+            self.skipTest("no event files found")
+        for f in files:
+            d, _ = dcx.decompress(documents.read_bytes(f))
+            m = emevd.EMEVD.read(d)
+            m2 = emevd.EMEVD.read(m.write())
+            self.assertEqual([e.key() for e in m.events], [e.key() for e in m2.events], f)
+
+
+class LineMerge(unittest.TestCase):
+    def test_two_mods_appending_keep_both(self):
+        base = ["a", "b", "c"]
+        out, conflicts = merge._line_merge(base, [("A", ["a", "b", "c", "x"]), ("B", ["a", "b", "c", "y"])])
+        self.assertEqual(out, ["a", "b", "c", "x", "y"])
+        self.assertEqual(conflicts, [])
+
+    def test_same_line_changed_later_wins(self):
+        base = ["a", "b", "c"]
+        out, conflicts = merge._line_merge(base, [("A", ["a", "B1", "c"]), ("B", ["a", "B2", "c"])])
+        self.assertEqual(out, ["a", "B2", "c"])
+        self.assertEqual(len(conflicts), 1)
+
+    def test_separate_edits_both_kept(self):
+        base = ["a", "b", "c", "d"]
+        out, _ = merge._line_merge(base, [("A", ["A", "b", "c", "d"]), ("B", ["a", "b", "c", "D"])])
+        self.assertEqual(out, ["A", "b", "c", "D"])
+
+
+@unittest.skipUnless(vanilla(GP) and PX.available, "needs vanilla GameParam and Paramdex")
+class ParamMerging(unittest.TestCase):
+    def _src(self, word):
+        for s in sources(GP):
+            if word.lower() in s["mod"].lower():
+                return (s["mod"], documents.ParamBundle(s["path"], paramdex=PX))
+        self.skipTest(f"mod '{word}' not found")
+
+    def test_remerging_your_merge_sources_reproduces_it(self):
+        base = documents.ParamBundle(vanilla(GP), paramdex=PX)
+        srcs = [self._src("Easy mode"), self._src("buffable"), self._src("Chosti Merge")]
+        out, _ = merge.ParamMerge(base, srcs, PX).apply()
+        mine = srcs[-1][1]
+        for n in mine.names:
+            self.assertEqual({r.id: bytes(r.data) for r in mine.get(n).rows},
+                             {r.id: bytes(r.data) for r in out.get(n).rows}, n)
+
+    def test_weapon_mods_merge_field_by_field(self):
+        base = documents.ParamBundle(vanilla(GP), paramdex=PX)
+        pm = merge.ParamMerge(base, [self._src("buffable"), self._src("Fist Power")], PX)
+        self.assertEqual(pm.conflicts(), [])
+
+
+@unittest.skipUnless(vanilla(EV), "vanilla common.emevd not found")
+class EventMerging(unittest.TestCase):
+    def _src(self, word):
+        for s in sources(EV):
+            if word.lower() in s["mod"].lower():
+                return (s["mod"], documents.EventFile(s["path"]))
+        self.skipTest(f"mod '{word}' not found")
+
+    def test_detects_and_fixes_unstarted_event(self):
+        base = documents.EventFile(vanilla(EV))
+        em = merge.EventMerge(base, [self._src("Easy mode"), self._src("Better Bonfire")])
+        merged = em._apply()
+        self.assertIn(51321000, [x[0] for x in em.uninitialized(merged)])
+        fixed, _ = em.apply(restore_inits=[51321000])
+        self.assertEqual(em.uninitialized(fixed), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firekeeper</title>
+<link rel="icon" href="flame.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><img src="flame.svg" alt=""><span>Firekeeper</span><small id="game-name"></small></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-view="editor" class="active">Editor</button>
+    <button role="tab" data-view="merge">Merge mods</button>
+    <button role="tab" data-view="settings">Settings</button>
+  </nav>
+  <div id="setup-banner" class="banner hidden"></div>
+</header>
+
+<main>
+  <!-- ============================== EDITOR ============================== -->
+  <section id="view-editor" class="view active">
+    <aside class="pane files-pane">
+      <div class="pane-head">Files <button id="files-toggle" class="btn small ghost" title="Show or hide the file list">⇔</button></div>
+      <input id="file-filter" class="search" placeholder="Filter files or mods…">
+      <div id="file-tree" class="list"></div>
+      <div class="pane-foot">
+        <input id="open-path" class="search" placeholder="Or paste any file path…">
+        <button id="open-path-btn" class="btn small">Open</button>
+      </div>
+    </aside>
+
+    <aside class="pane items-pane hidden" id="items-pane">
+      <div class="pane-head" id="items-head">Params</div>
+      <input id="item-filter" class="search" placeholder="Filter…">
+      <div id="item-list" class="list"></div>
+    </aside>
+
+    <aside class="pane rows-pane hidden" id="rows-pane">
+      <div class="pane-head"><span id="rows-head">Rows</span>
+        <label class="chk"><input type="checkbox" id="rows-changed"> modded only</label></div>
+      <input id="row-filter" class="search" placeholder="Search by ID or name…">
+      <div id="row-list" class="list virtual"></div>
+    </aside>
+
+    <section class="pane detail-pane">
+      <div class="docbar hidden" id="docbar">
+        <div class="docpath"><span id="doc-target"></span><code id="doc-path"></code></div>
+        <div class="docactions">
+          <span id="dirty-flag" class="pill warn hidden">Unsaved changes</span>
+          <button id="discard-btn" class="btn ghost">Discard</button>
+          <button id="save-btn" class="btn primary">Save</button>
+        </div>
+      </div>
+      <div id="detail" class="detail">
+        <div class="empty">
+          <img src="flame.svg" alt="" class="empty-flame">
+          <h2>Pick a file to start</h2>
+          <p>Files are grouped by game file. Each mod that ships its own copy is listed underneath,
+            next to vanilla. Rows and fields a mod changed are highlighted.</p>
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <!-- ============================== MERGE ============================== -->
+  <section id="view-merge" class="view">
+    <div class="merge-wrap">
+      <div class="card">
+        <h2>1 · Choose the game file to merge</h2>
+        <select id="merge-target"></select>
+        <p class="hint" id="merge-vanilla"></p>
+      </div>
+      <div class="card">
+        <h2>2 · Choose mods, lowest priority first</h2>
+        <p class="hint">Every mod is compared with vanilla, and their changes are combined. If two mods change the
+          same field (or the same event), the one <b>lower in this list wins</b> unless you choose otherwise.
+          Include your own merge if you want to keep your hand edits.</p>
+        <ol id="merge-sources" class="sources"></ol>
+        <button id="plan-btn" class="btn primary">Preview merge</button>
+      </div>
+      <div id="plan-out"></div>
+    </div>
+  </section>
+
+  <!-- ============================== SETTINGS ============================== -->
+  <section id="view-settings" class="view">
+    <div class="merge-wrap">
+      <div class="card">
+        <h2>Game</h2>
+        <div id="game-list" class="games"></div>
+      </div>
+      <div class="card">
+        <h2>Folders</h2>
+        <label class="field">Game install folder <input id="set-game-dir"></label>
+        <label class="field">Vortex mods (staging) folder <input id="set-vortex-dir"></label>
+        <label class="field">Extra mod folders (one per line) <textarea id="set-extra" rows="3"></textarea></label>
+        <button id="save-settings" class="btn primary">Save settings</button>
+      </div>
+      <div class="card">
+        <h2>Reference data</h2>
+        <p class="hint">Field names, descriptions and event instruction names come from community projects.
+          Firekeeper copies them once from tools you already have, then doesn't need those tools.</p>
+        <div id="ref-status" class="refstatus"></div>
+        <label class="field">DSMapStudio or Smithbox folder (for param definitions)
+          <input id="ref-paramdex" placeholder="G:\Downloads\DSMapStudio-…"></label>
+        <label class="field">DarkScript3 folder (for event instructions)
+          <input id="ref-emedf" placeholder="G:\Downloads\DarkScript3_…"></label>
+        <button id="import-ref" class="btn">Import reference data</button>
+      </div>
+      <div class="card">
+        <h2>Vanilla files</h2>
+        <p class="hint">Merges compare every mod with vanilla. Firekeeper picks the oldest untouched copy in the
+          game folder (including <code>.bak</code> and Vortex's <code>.vortex_backup</code>), then saves a
+          snapshot of it so later deployments can't overwrite it.</p>
+        <div id="vanilla-table"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<dialog id="dialog"><form method="dialog"><h3 id="dlg-title"></h3><div id="dlg-body"></div>
+  <div class="dlg-actions"><button value="cancel" class="btn ghost">Cancel</button>
+  <button value="ok" id="dlg-ok" class="btn primary">OK</button></div></form></dialog>
+<script src="app.js"></script>
+</body>
+</html>

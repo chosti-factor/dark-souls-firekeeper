@@ -1,0 +1,13 @@
+# Local, per-user data: never commit
+settings.json
+backups/
+data/
+__pycache__/
+*.pyc
+*.firekeeper-tmp
+CLAUDE.md
+build/
+dist/
+*.spec
+packaging/firekeeper.ico
+packaging/firekeeper-256.png
