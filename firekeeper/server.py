@@ -380,7 +380,7 @@ class App:
                         n = sum(max(i2 - i1, j2 - j1) for t, i1, i2, j1, j2 in sm.get_opcodes() if t != "equal")
                         notes.append(f"{lc['won']} and {lc['lost']} edit the same spot; {lc['won']}'s lines are "
                                      f"used because it's later in your list. Their versions differ in only {n} "
-                                     f"line{'s' if n != 1 else ''}" + (", so they're probably two versions of the same mod."
+                                     f"line{'s' if n != 1 else ''}" + (", so one is probably a variant of the other's file (for example a mod's optional file that flips a setting)."
                                                                        if n <= 3 else "."))
                     item["note"] = " ".join(notes)
                 conflicts.append(item)
