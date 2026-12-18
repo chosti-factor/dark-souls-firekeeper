@@ -1,5 +1,5 @@
-// Test build 1: finds the player's position, the camera and the current area at runtime,
-// logs what it finds, and hands the compass a heading to draw.
+// Finds the player's position, the camera and whether a game menu is open at runtime,
+// logs what it finds, and hands the compass what to draw.
 #pragma once
 #include <cstdint>
 #include <mutex>
@@ -17,6 +17,8 @@ struct ProbeView // what the overlay draws; copied under the lock
 	uintptr_t camera_matrix = 0; // address of the chosen 4x4 matrix
 	int camera_variant = 0;      // which axis/sign of the matrix is "forward" (see probe.cpp)
 	bool variant_confirmed = false;
+	bool in_game = false;   // a character is loaded and the position is readable
+	bool menu_open = false; // a game menu is open (learnt flag; false until learnt)
 	int marks = 0;
 	double mark_time = -10;
 };

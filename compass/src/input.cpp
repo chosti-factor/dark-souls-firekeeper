@@ -13,7 +13,7 @@ namespace
 
 	GetState_t g_original = nullptr;
 	std::atomic<bool> g_installed{ false }, g_menu_open{ false };
-	std::atomic<uint16_t> g_pressed{ 0 }, g_held{ 0 };
+	std::atomic<uint16_t> g_pressed{ 0 }, g_held{ 0 }, g_hold_back{ 0 };
 
 	DWORD WINAPI hooked_get_state(DWORD index, State *state)
 	{
@@ -26,7 +26,13 @@ namespace
 		if (g_menu_open)
 			std::memset(&state->pad, 0, sizeof(state->pad)); // the game sees an idle controller
 		else
-			state->pad.buttons &= ~input::kBack;
+		{
+			// Buttons still held from the pin list (B that closed it, say) stay hidden until released,
+			// so the game doesn't see a fresh press (B = roll).
+			const uint16_t hold = g_hold_back.load() & now;
+			g_hold_back = hold;
+			state->pad.buttons &= ~(input::kBack | hold);
+		}
 		return r;
 	}
 }
@@ -68,7 +74,12 @@ namespace input
 	}
 
 	bool installed() { return g_installed; }
-	void set_menu_open(bool open) { g_menu_open = open; }
+	void set_menu_open(bool open)
+	{
+		if (!open && g_menu_open) g_hold_back = 0xFFFF; // whatever is held right now, until released
+		g_menu_open = open;
+	}
+	bool menu_open() { return g_menu_open; }
 	uint16_t take_pressed() { return g_pressed.exchange(0); }
 	uint16_t held() { return g_held; }
 }

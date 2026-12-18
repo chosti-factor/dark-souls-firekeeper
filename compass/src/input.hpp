@@ -3,7 +3,8 @@
 // input::install() swaps that import for our function, which:
 //  - always hides the Back button from the game (Back opens the pin list; the player chose to give
 //    up the gestures menu for it);
-//  - hides the whole controller from the game while the pin list is open.
+//  - hides the whole controller from the game while the pin list is open, and buttons still held
+//    when it closes (the B that closed it) until they are released.
 // ReShade and the probe read the controller through their own imports and are not affected.
 #pragma once
 #include <cstdint>
@@ -13,6 +14,7 @@ namespace input
 	bool install();          // false if the game's import wasn't found (then L3+R3 / F7 still work)
 	bool installed();
 	void set_menu_open(bool open);
+	bool menu_open();
 
 	// Buttons pressed since the last call (XInput bit masks), from the game's own polling.
 	uint16_t take_pressed();

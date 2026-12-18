@@ -28,7 +28,7 @@ namespace
 	std::wstring g_base_path; // ...\FirekeeperCompass
 
 	// Settings (saved in ReShade.ini, section [FirekeeperCompass]).
-	bool g_show_bar = true, g_show_debug = false, g_show_objectives = true, g_show_far_grey = false;
+	bool g_show_bar = true, g_show_debug = false, g_show_objectives = true, g_show_far_grey = false, g_hide_in_menus = true;
 	float g_max_distance = 120.f;
 	int g_max_markers = 5;
 
@@ -249,7 +249,7 @@ namespace
 		if (g_show_debug)
 		{
 			char line[256];
-			std::snprintf(line, sizeof(line), "%s   heading %.0f", v.status.c_str(), heading);
+			std::snprintf(line, sizeof(line), "%s   heading %.0f   menu %s", v.status.c_str(), heading, v.menu_open ? "open" : "closed / not learnt");
 			text(dl, small, left + fade, top + h + 10.f * s, col(220, 220, 220, 0.75f), line);
 		}
 	}
@@ -391,6 +391,7 @@ namespace
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowTestInfo", g_show_debug);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowObjectives", g_show_objectives);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
+		reshade::get_config_value(rt, "FirekeeperCompass", "HideInMenus", g_hide_in_menus);
 		reshade::get_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
 		reshade::get_config_value(rt, "FirekeeperCompass", "MaxMarkers", g_max_markers);
 		for (Kind &k : g_kinds) reshade::get_config_value(rt, "FirekeeperCompass", (std::string("Show_") + k.id).c_str(), k.shown);
@@ -402,6 +403,7 @@ namespace
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowTestInfo", g_show_debug);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowObjectives", g_show_objectives);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
+		reshade::set_config_value(rt, "FirekeeperCompass", "HideInMenus", g_hide_in_menus);
 		reshade::set_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
 		reshade::set_config_value(rt, "FirekeeperCompass", "MaxMarkers", g_max_markers);
 		for (Kind &k : g_kinds) reshade::set_config_value(rt, "FirekeeperCompass", (std::string("Show_") + k.id).c_str(), k.shown);
@@ -421,9 +423,17 @@ namespace
 			load_files();
 			g_started = true;
 		}
-		if (g_show_bar) draw_compass(probe::view());
-		draw_objectives();
-		draw_menu();
+		// Only in game (a character loaded, not at the title or a loading screen), and not while a game menu
+		// is open. The pin list itself stays usable whenever a character is loaded.
+		const ProbeView v = probe::view();
+		const bool hidden = !v.in_game || (g_hide_in_menus && v.menu_open && !g_menu);
+		if (!hidden)
+		{
+			if (g_show_bar) draw_compass(v);
+			draw_objectives();
+		}
+		if (v.in_game || g_menu) draw_menu();
+		else input::take_pressed(); // drop presses made while not in game
 	}
 
 	void on_settings(reshade::api::effect_runtime *rt)
@@ -436,6 +446,7 @@ namespace
 		changed |= ImGui::SliderFloat("Marker range (m)", &g_max_distance, 30.f, 1000.f, "%.0f", 0);
 		changed |= ImGui::SliderInt("Most markers shown", &g_max_markers, 1, 15, "%d", 0);
 		changed |= ImGui::Checkbox("Show farther markers as small grey icons", &g_show_far_grey);
+		changed |= ImGui::Checkbox("Hide while a game menu is open", &g_hide_in_menus);
 		changed |= ImGui::Checkbox("Show test info under the bar", &g_show_debug);
 		if (changed) save_settings(rt);
 		if (ImGui::Button("Open pin list (same as Back or F7)", ImVec2(0, 0))) set_menu(true);

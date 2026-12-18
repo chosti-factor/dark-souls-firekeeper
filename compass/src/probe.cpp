@@ -1,11 +1,12 @@
-// Probe for test build 1b. Finds at runtime, without fixed addresses:
+// Probe (test build 2b). Finds at runtime, without fixed addresses:
 //  - WorldChrManImp, CameraMan, FieldArea: static slots in .data whose object has that class's vtable (RTTI);
-//  - the player's position: FieldArea+0x110 (float x, y, z; y up). Confirmed by test build 1: it tracked
-//    the player and matched the Firelink Shrine bonfire in the map file within 1 m;
-//  - camera candidates: rigid 4x4 matrices under CameraMan (CameraMan+0x30 turned with the camera in
-//    build 1) and in heap objects of the game's camera classes;
-//  - which axis of a candidate is "forward": learnt while the player runs (the camera mostly looks where
-//    the player runs). Build 1 learnt it from a wrong position source; this one uses FieldArea.
+//  - the player's position: FieldArea+0x110 (float x, y, z; y up). Confirmed in builds 1 and 1b;
+//  - the camera: the matrix at CameraMan+0x30, forward = row 2. Confirmed in build 1b. Build 2a still
+//    "learnt" a camera from running direction and switched to ChrCam+0x140, which follows the character's
+//    facing (left stick), so the learning is gone: the heading is always CameraMan+0x30;
+//  - whether a game menu is open: learnt from the Start button (controller) / Esc. Each press is logged
+//    with the 4-byte fields of MenuMan, GameMan, FadeMan and FrpgMenuSys that changed; a field that flips
+//    away from its in-game value on two openings, and back, becomes the "menu open" flag.
 // Logs to FirekeeperCompass.log next to the add-on. Reads only.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -19,6 +20,7 @@
 #include <set>
 #include <thread>
 #include <unordered_map>
+#include "input.hpp"
 #include "memory.hpp"
 #include "probe.hpp"
 
@@ -42,7 +44,7 @@ namespace
 
 	std::mutex g_view_lock;
 	ProbeView g_view;
-	std::atomic<bool> g_running{ false }, g_mark_requested{ false };
+	std::atomic<bool> g_running{ false }, g_mark_requested{ false }, g_start_edge{ false };
 
 	mem::Module g_mod;
 	uintptr_t g_vt_worldchr = 0, g_vt_player = 0, g_vt_cameraman = 0, g_vt_fieldarea = 0;
@@ -136,38 +138,150 @@ namespace
 	void scan_cameras()
 	{
 		g_cam.clear(); g_best_cam = -1; g_confirmed = false;
-		mem::snapshot();
-		const auto blocks = object_graph(g_cameraman, "CameraMan", 0x1000, 0x1000, 2, 300);
-		for (const Block &b : blocks) add_matrices(b);
-		const size_t from_cameraman = g_cam.size();
-
-		// Heap objects of the camera classes.
-		size_t objects = 0;
-		MEMORY_BASIC_INFORMATION mbi;
-		std::vector<uintptr_t> buf(0x100000 / 8);
-		for (uintptr_t p = 0x10000; p < 0x7FFF'FFFF'0000ull && VirtualQuery(reinterpret_cast<void *>(p), &mbi, sizeof(mbi)) == sizeof(mbi);)
+		float m[16];
+		if (g_cameraman && read_matrix(g_cameraman + 0x30, m) && is_rigid(m))
 		{
-			const uintptr_t lo = reinterpret_cast<uintptr_t>(mbi.BaseAddress), hi = lo + mbi.RegionSize;
-			if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && mbi.Protect == PAGE_READWRITE)
-				for (uintptr_t c = lo; c < hi; c += buf.size() * 8)
-				{
-					const size_t n = std::min<size_t>(buf.size(), (hi - c) / 8);
-					if (!mem::copy(c, buf.data(), n * 8)) continue;
-					for (size_t q = 0; q < n; ++q)
-						if (auto it = g_cam_vtables.find(buf[q]); it != g_cam_vtables.end() && objects < 200)
-						{
-							++objects;
-							char lbl[96]; std::snprintf(lbl, sizeof(lbl), "heap %s@%llX", it->second.c_str(), c + q * 8);
-							add_matrices({ c + q * 8, 0x800, lbl });
-						}
-				}
-			if (hi <= p) break;
-			p = hi;
+			CamCand c{ g_cameraman + 0x30, "CameraMan+0x30" };
+			for (int k = 0; k < 3; ++k) for (int j = 0; j < 3; ++j) c.last[k * 3 + j] = m[k * 4 + j];
+			g_cam.push_back(c);
+			log("Camera: CameraMan+0x30 (forward = row 2, confirmed in build 1b)");
 		}
-		log("Camera scan: %zu matrices under CameraMan, %zu camera-class objects on the heap, %zu matrices in all",
-			from_cameraman, objects, g_cam.size());
-		for (const CamCand &c : g_cam)
-			log("  camera candidate %s", c.label.c_str());
+		else
+		{
+			static bool said = false;
+			if (!said) log("Camera: CameraMan+0x30 is not a camera matrix right now; will retry");
+			said = true;
+		}
+	}
+
+	// ---------- menu learning ----------
+
+	struct Watched { const char *cls; uintptr_t vt = 0, slot = 0; std::vector<uint32_t> prev, before; std::vector<int> changes; };
+	Watched g_watch[] = { { "MenuMan@NS_FRPG" }, { "GameMan@NS_FRPG" }, { "FadeMan@NS_FRPG" }, { "FrpgMenuSys@NS_FRPG" } };
+	constexpr size_t kWatchInts = 0x1000 / 4;
+	struct Flag { int w = -1; size_t i = 0; uint32_t rest = 0; int opens = 0, returns = 0; bool away = false; };
+	std::vector<Flag> g_flags;      // candidates, each a field with its in-game ("rest") value
+	int g_flag = -1;               // chosen candidate, or -1
+	bool g_rest_taken = false, g_rest_pending = false;
+	double g_rest_at = 0, g_open_check_at = -1;
+	int g_start_presses = 0;
+
+	bool read_watch(Watched &w, std::vector<uint32_t> &out)
+	{
+		uintptr_t obj = 0, vt = 0;
+		out.assign(kWatchInts, 0);
+		return w.slot && mem::read(w.slot, obj) && mem::read(obj, vt) && vt == w.vt && mem::copy(obj, out.data(), kWatchInts * 4);
+	}
+
+	void watch_discover()
+	{
+		for (Watched &w : g_watch)
+		{
+			if (!w.vt) w.vt = g_mod.vtable_of(w.cls);
+			if (w.vt && !w.slot)
+			{
+				const auto slots = g_mod.slots_pointing_to(w.vt);
+				if (!slots.empty()) { w.slot = slots.front(); log("%s slot at exe+%llX", w.cls, w.slot - g_mod.base); }
+			}
+		}
+	}
+
+	// Called every 0.1 s while a character is loaded.
+	void watch_sample(bool start_pressed)
+	{
+		const double t = now_s();
+		for (int wi = 0; wi < int(std::size(g_watch)); ++wi)
+		{
+			Watched &w = g_watch[wi];
+			std::vector<uint32_t> cur;
+			if (!read_watch(w, cur)) continue;
+			if (w.changes.size() != kWatchInts) w.changes.assign(kWatchInts, 0);
+			if (w.prev.size() == kWatchInts)
+				for (size_t i = 0; i < kWatchInts; ++i) if (cur[i] != w.prev[i]) ++w.changes[i];
+			if (start_pressed) w.before = w.prev.empty() ? cur : w.prev;
+			w.prev = cur;
+		}
+		// The in-game values: 3 s after a character is loaded (no menu is open then).
+		if (g_rest_pending && t >= g_rest_at)
+		{
+			g_rest_pending = false;
+			if (!g_rest_taken)
+			{
+				for (int wi = 0; wi < int(std::size(g_watch)); ++wi)
+					for (size_t i = 0; i < g_watch[wi].prev.size(); ++i)
+						g_flags.push_back({ wi, i, g_watch[wi].prev[i] });
+				log("Menu learning: watching %zu fields (in-game values taken)", g_flags.size());
+			}
+			else
+			{
+				int moved = 0;
+				for (Flag &f : g_flags)
+					if (g_watch[f.w].prev.size() == kWatchInts) { moved += g_watch[f.w].prev[f.i] != f.rest; f.rest = g_watch[f.w].prev[f.i]; f.away = false; }
+				log("Menu learning: in-game values re-read after a load (%d differ from before)", moved);
+			}
+			g_rest_taken = true;
+		}
+		if (start_pressed)
+		{
+			++g_start_presses;
+			g_open_check_at = t + 0.7;
+		}
+		if (g_open_check_at > 0 && t >= g_open_check_at)
+		{
+			g_open_check_at = -1;
+			int changed = 0; std::string sample;
+			for (int wi = 0; wi < int(std::size(g_watch)); ++wi)
+			{
+				const Watched &w = g_watch[wi];
+				if (w.before.size() != kWatchInts || w.prev.size() != kWatchInts) continue;
+				for (size_t i = 0; i < kWatchInts; ++i)
+					if (w.before[i] != w.prev[i])
+					{
+						++changed;
+						if (w.changes[i] < 40 && sample.size() < 900)
+						{
+							char b[96]; std::snprintf(b, sizeof(b), " %s+0x%zX %X->%X (%d changes)", w.cls, i * 4, w.before[i], w.prev[i], w.changes[i]);
+							sample += b;
+						}
+					}
+			}
+			log("Start/Esc press %d: %d fields changed within 0.7 s; rarely-changing ones:%s", g_start_presses, changed, sample.c_str());
+		}
+		// Score candidates: count each move away from the in-game value right after a Start press, and each move back.
+		if (!g_rest_taken) return;
+		for (Flag &f : g_flags)
+		{
+			const Watched &w = g_watch[f.w];
+			if (w.prev.size() != kWatchInts) continue;
+			const bool away = w.prev[f.i] != f.rest;
+			if (away && !f.away && g_open_check_at > 0) ++f.opens;
+			if (!away && f.away) ++f.returns;
+			f.away = away;
+		}
+		int best = -1;
+		for (int k = 0; k < int(g_flags.size()); ++k)
+		{
+			const Flag &f = g_flags[k];
+			if (f.opens < 2 || f.returns < 2) continue;
+			const int ch = g_watch[f.w].changes[f.i];
+			if (ch > 4 * (f.opens + 2)) continue; // a counter or timer, not a flag
+			if (best < 0 || f.opens > g_flags[best].opens ||
+				(f.opens == g_flags[best].opens && ch < g_watch[g_flags[best].w].changes[g_flags[best].i])) best = k;
+		}
+		if (best != g_flag && best >= 0)
+		{
+			const Flag &f = g_flags[best];
+			log("Menu flag chosen: %s+0x%zX (in game %X; %d openings, %d closings, %d changes in all)", g_watch[f.w].cls, f.i * 4, f.rest,
+				f.opens, f.returns, g_watch[f.w].changes[f.i]);
+			g_flag = best;
+		}
+	}
+
+	bool menu_open_now()
+	{
+		if (g_flag < 0) return false;
+		const Flag &f = g_flags[g_flag];
+		return f.away;
 	}
 
 	bool discover()
@@ -222,7 +336,7 @@ namespace
 			mem::read(fa + kFieldAreaPos, p) && finite3(p.x, p.y, p.z);
 	}
 
-	Vec3 g_prev_pos; bool g_have_prev = false;
+	Vec3 g_prev_pos; bool g_have_prev = false; double g_loaded_at = -100;
 	double g_next_status_log = 0;
 
 	void sample()
@@ -234,6 +348,8 @@ namespace
 			if (mem::read(player, vt) && vt == g_vt_player)
 			{
 				log("Player object %s: %llX", g_player ? "changed (loading screen?)" : "found", player);
+				g_loaded_at = now_s();
+				g_rest_at = now_s() + 3; g_rest_pending = true; // menus are closed right after a load
 				g_player = player;
 				g_have_prev = false;
 				uintptr_t cm = 0;
@@ -243,6 +359,9 @@ namespace
 
 		Vec3 pos;
 		const bool have_pos = read_position(pos);
+		static bool had_pos = false;
+		if (have_pos != had_pos) log("Position %s", have_pos ? "readable again" : "NOT readable (loading screen or title?)");
+		had_pos = have_pos;
 
 		// Camera candidates: count turns; while running, score each forward-axis variant.
 		bool running = false; float move_yaw = 0;
@@ -275,31 +394,19 @@ namespace
 			}
 		}
 
-		// Pick: best agreement while running; before that, the first turning matrix under CameraMan.
-		int best = -1, best_v = 0; float best_score = -1;
-		for (int i = 0; i < int(g_cam.size()); ++i)
-		{
-			const CamCand &c = g_cam[i];
-			if (!c.turns) continue;
-			for (int v = 0; v < 4; ++v)
-			{
-				const float score = c.samples ? float(c.hits[v]) / float(c.samples) * std::min(1.f, c.samples / 10.f) : 0.f;
-				if (score > best_score) { best_score = score; best = i; best_v = v; }
-			}
-		}
-		if (best >= 0 && best_score <= 0)
-			for (int i = 0; i < int(g_cam.size()); ++i)
-				if (g_cam[i].turns && g_cam[i].label.rfind("CameraMan", 0) == 0) { best = i; best_v = 0; break; }
-		const bool confirmed = best >= 0 && g_cam[best].samples >= 10 && g_cam[best].hits[best_v] >= g_cam[best].samples * 0.7f;
-		if (best != g_best_cam || best_v != g_variant || confirmed != g_confirmed)
-			log("Camera: %s, forward = %s, %d/%d running samples agree%s", best >= 0 ? g_cam[best].label.c_str() : "none",
-				variant_name(best_v), best >= 0 ? g_cam[best].hits[best_v] : 0, best >= 0 ? g_cam[best].samples : 0, confirmed ? ", CONFIRMED" : "");
+		// The camera is fixed (CameraMan+0x30, row 2); running agreement is only logged as a check.
+		const int best = g_cam.empty() ? -1 : 0, best_v = 0;
+		const bool confirmed = best >= 0 && g_cam[0].samples >= 10 && g_cam[0].hits[0] >= g_cam[0].samples * 0.7f;
+		if (confirmed != g_confirmed)
+			log("Camera check: %d/%d running samples agree with CameraMan+0x30", g_cam[0].hits[0], g_cam[0].samples);
 		g_best_cam = best; g_variant = best_v; g_confirmed = confirmed;
+		if (best < 0 && g_cameraman) scan_cameras();
 
 		if (now_s() >= g_next_status_log && have_pos)
 		{
 			float h = 0; const bool hh = best >= 0 && probe::heading_from(g_cam[best].addr, best_v, h);
-			log("Status: position %.2f %.2f %.2f, heading %s%.0f", pos.x, pos.y, pos.z, hh ? "" : "(none) ", h);
+			log("Status: position %.2f %.2f %.2f, heading %s%.0f, menu %s", pos.x, pos.y, pos.z, hh ? "" : "(none) ", h,
+				g_flag < 0 ? "flag not learnt yet" : menu_open_now() ? "open" : "closed");
 			g_next_status_log = now_s() + 10;
 		}
 
@@ -310,6 +417,8 @@ namespace
 		g_view.camera_variant = best_v;
 		g_view.variant_confirmed = confirmed;
 		g_view.have_heading = best >= 0;
+		g_view.in_game = g_player && have_pos && now_s() - g_loaded_at > 1.5;
+		g_view.menu_open = menu_open_now();
 		g_view.status = !g_player ? "waiting for a loaded character" : !have_pos ? "position not found" :
 			best < 0 ? "turn the camera: finding it" : !confirmed ? "run forward in a few directions: learning which way is forward" : "ready";
 	}
@@ -335,20 +444,21 @@ namespace
 
 	void run()
 	{
-		log("Firekeeper Compass test build 1b started");
+		log("Firekeeper Compass test build 2b started");
 		if (!g_mod.init()) { log("Could not read the game exe's sections; stopping"); return; }
 		log("Game exe at %llX, image size %llX", g_mod.base, g_mod.image.hi - g_mod.image.lo);
 		HMODULE xi = LoadLibraryW(L"xinput1_4.dll");
 		auto xget = xi ? reinterpret_cast<XInputGetState_t>(GetProcAddress(xi, "XInputGetState")) : nullptr;
 
-		bool ready = false, f8_was = false, pad_was = false;
-		double next_discover = 0, next_sample = 0;
+		bool ready = false, f8_was = false, pad_was = false, start_was = false;
+		double next_discover = 0, next_sample = 0, next_watch = 0;
 		while (g_running)
 		{
 			const double t = now_s();
 			if (!ready && t >= next_discover)
 			{
 				ready = discover();
+				if (ready) watch_discover();
 				next_discover = t + 3;
 				if (!ready) { std::lock_guard lock(g_view_lock); g_view.status = "waiting for a loaded character"; }
 			}
@@ -359,6 +469,10 @@ namespace
 			XState xs{};
 			if (xget && xget(0, &xs) == ERROR_SUCCESS)
 				pad = (xs.buttons & 0x00C0) == 0x00C0; // L3 + R3
+			const bool start = ((xget && (xs.buttons & 0x0010)) || (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) && !input::menu_open();
+			if (start && !start_was) g_start_edge = true;
+			start_was = start;
+			if (ready && g_player && t >= next_watch) { watch_sample(g_start_edge.exchange(false)); next_watch = t + 0.1; }
 			if ((f8 && !f8_was) || (pad && !pad_was) || g_mark_requested.exchange(false))
 				if (ready) log_mark();
 			f8_was = f8; pad_was = pad;
@@ -407,6 +521,9 @@ namespace probe
 		char b[256];
 		if (v.have_position) { std::snprintf(b, sizeof(b), "Position: %.2f %.2f %.2f", v.position.x, v.position.y, v.position.z); out.push_back(b); }
 		std::snprintf(b, sizeof(b), "Forward axis: %s%s; marks logged: %d", variant_name(v.camera_variant), v.variant_confirmed ? " (confirmed)" : "", v.marks);
+		out.push_back(b);
+		std::snprintf(b, sizeof(b), "Menu flag: %s; Start/Esc presses seen: %d", g_flag < 0 ? "not learnt yet (open and close the game menu a few times)" :
+			v.menu_open ? "learnt, menu open" : "learnt, menu closed", g_start_presses);
 		out.push_back(b);
 		return out;
 	}

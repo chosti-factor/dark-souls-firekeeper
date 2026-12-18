@@ -4,6 +4,8 @@
 
 - **Compass** (new, test builds): a ReShade add-on that draws a compass bar at the top of the screen. Nearby bonfires show as flames that grow as you get close, with an arrow when a bonfire is above or below you; the one you face shows its name and distance. Bonfire names are the ones from Better Bonfire's warp menu.
 - **Pinned objectives**: the controller's Back button (or F7) opens a list to pin bonfires; pinned ones always show on the compass and in an objectives list at the top right, and are kept between sessions. Back no longer opens the gestures menu.
+- The compass turns with the camera only (a test build followed where your character faced), shows only in game (not at the title or during loading screens) and hides while a game menu is open; it learns which menu is open from your first few Start presses.
+- Closing the pin list with B no longer makes your character roll.
 - Firekeeper reads map layout (`.msb`) and text (`.fmg`) files, and writes the compass's marker list: `python -m firekeeper.compass "<game folder>"`.
 
 ## 0.1.0 (2026-12-16)
