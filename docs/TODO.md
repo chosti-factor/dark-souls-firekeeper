@@ -27,6 +27,9 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   only, chosen: "fade by distance and pass it for the next build". Done in build 3: by 3D distance,
   markers go from 2x size and full brightness within 10 m to 0.7x and 35 % at the range's edge; pinned
   ones stay bright; nearer markers are drawn on top.
+- Stats on the HUD (user, 2026-12-18): "any way to see the x/y in the hud when our compass objectives are up?
+  Like some basic character stats that are not easy to find (you need to go through several button presses
+  to find). Might be a nice addition." Proposed, waiting for the user's pick of stats.
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
