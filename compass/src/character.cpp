@@ -1,0 +1,428 @@
+// Character panel data (test build 4a). Everything is searched for at runtime and logged, so one play
+// session tells which offsets are right:
+//  - PlayerGameData: an object with that class's vtable (RTTI), pointed to from PlayerIns (or GameDataMan);
+//  - name: UTF-16 strings inside PlayerGameData (all candidates logged, the first shown);
+//  - equipment: four consecutive armour ids (head, body, arms, legs; bare slots are armour rows too)
+//    inside PlayerGameData or an EquipGameData it holds; weapons and rings in the ints around them.
+//    Load = sum of their weights from FirekeeperCompass-equipment.tsv. The game's own load and maximum are
+//    searched as floats equal to that sum, with a larger float beside it;
+//  - effects: the SpecialEffect object pointed to from PlayerIns holds a linked list of active effects.
+//    Its layout is found from effect 125000 (the merge's permanent effect, always on): the node holding
+//    that id, then the node fields that point to other nodes holding valid effect ids.
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <atomic>
+#include <cstdarg>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <thread>
+#include <unordered_map>
+#include "character.hpp"
+#include "memory.hpp"
+#include "probe.hpp"
+
+namespace
+{
+	std::atomic<bool> g_running = false;
+	std::mutex g_lock;
+	character::View g_view;
+	mem::Module g_mod;
+
+	struct Effect { int icon = -1; std::string name; };
+	std::unordered_map<int, Effect> g_effects;
+	struct Equip { char kind = 0; float weight = 0; std::string name; };
+	std::unordered_map<int, Equip> g_equip;
+
+	constexpr int kAnchorEffect = 125000;
+	constexpr int kHavelsRing = 100, kRingOfFavor = 143;
+
+	void logf(const char *fmt, ...)
+	{
+		char b[1600];
+		va_list a; va_start(a, fmt); std::vsnprintf(b, sizeof(b), fmt, a); va_end(a);
+		probe::note(b);
+	}
+
+	uintptr_t g_vt_pgd = 0, g_vt_se = 0, g_vt_egd = 0, g_vt_gdm = 0;
+	uintptr_t g_player = 0, g_pgd = 0, g_se = 0;
+	size_t g_pgd_off = 0, g_se_off = 0;
+	bool g_logged_dump = false;
+
+	// Equipment
+	uintptr_t g_equip_base = 0; size_t g_armour_off = 0; bool g_equip_found = false;
+	size_t g_game_load_off = 0; uintptr_t g_game_load_base = 0; bool g_game_load_found = false;
+	double g_next_equip_search = 0;
+
+	// Effects list layout
+	bool g_list_found = false; size_t g_head_off = 0; int g_head_depth = 0; size_t g_head_off2 = 0;
+	size_t g_id_off = 0; std::vector<size_t> g_link_offs;
+	double g_next_list_search = 0;
+
+	std::string utf8(const std::wstring &w)
+	{
+		if (w.empty()) return {};
+		const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+		std::string s(n, '\0');
+		WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
+		return s;
+	}
+
+	bool vt_is(uintptr_t obj, uintptr_t vt) { uintptr_t v = 0; return vt && mem::plausible_ptr(obj) && mem::read(obj, v) && v == vt; }
+
+	uintptr_t find_child(uintptr_t root, size_t size, uintptr_t vt, size_t &off)
+	{
+		std::vector<uintptr_t> buf(size / 8);
+		if (!mem::copy(root, buf.data(), size)) return 0;
+		for (size_t q = 1; q < buf.size(); ++q)
+			if (vt_is(buf[q], vt)) { off = q * 8; return buf[q]; }
+		return 0;
+	}
+
+	void load_tables(const std::wstring &base)
+	{
+		std::string line;
+		std::ifstream fe(base + L"-effects.tsv");
+		while (std::getline(fe, line))
+		{
+			std::istringstream ls(line); std::string id, icon, name;
+			if (std::getline(ls, id, '\t') && std::getline(ls, icon, '\t'))
+			{
+				std::getline(ls, name);
+				g_effects[std::atoi(id.c_str())] = { std::atoi(icon.c_str()), name };
+			}
+		}
+		std::ifstream fq(base + L"-equipment.tsv");
+		while (std::getline(fq, line))
+		{
+			std::istringstream ls(line); std::string kind, id, w, name;
+			if (std::getline(ls, kind, '\t') && std::getline(ls, id, '\t') && std::getline(ls, w, '\t') && !kind.empty())
+			{
+				std::getline(ls, name);
+				g_equip[std::atoi(id.c_str())] = { kind[0], float(std::atof(w.c_str())), name };
+			}
+		}
+		logf("Character panel: %zu effects, %zu equipment weights loaded", g_effects.size(), g_equip.size());
+	}
+
+	const Equip *equip_of(int id, char kind)
+	{
+		auto it = g_equip.find(id);
+		if (it == g_equip.end() && kind == 'w' && id > 0) it = g_equip.find(id - id % 100); // +1..+15 share the row
+		return it != g_equip.end() && it->second.kind == kind ? &it->second : nullptr;
+	}
+
+	// ---------- name ----------
+
+	std::string find_name()
+	{
+		std::vector<uint16_t> b(0x1000 / 2);
+		if (!mem::copy(g_pgd, b.data(), 0x1000)) return {};
+		std::vector<std::pair<size_t, std::wstring>> found;
+		for (size_t i = 1; i < b.size(); ++i)
+		{
+			if (b[i - 1] != 0) continue;
+			std::wstring w; size_t j = i; bool letter = false;
+			while (j < b.size() && b[j] && w.size() < 17)
+			{
+				const uint16_t c = b[j];
+				if (!((c >= 0x20 && c < 0x7F) || (c >= 0xC0 && c < 0x250) || (c >= 0x3040 && c < 0x9FFF))) break;
+				letter |= (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c >= 0xC0;
+				w += wchar_t(c); ++j;
+			}
+			if (j < b.size() && b[j] == 0 && letter && w.size() >= 2 && w.size() <= 16) { found.push_back({ i * 2, w }); i = j; }
+		}
+		std::string all;
+		for (auto &[off, w] : found) { char t[64]; std::snprintf(t, sizeof(t), " +0x%zX \"", off); all += t + utf8(w) + "\""; }
+		logf("Name candidates in PlayerGameData (%zu):%s", found.size(), all.c_str());
+		return found.empty() ? std::string() : utf8(found.front().second);
+	}
+
+	// ---------- equipment ----------
+
+	struct Region { uintptr_t base; size_t size; const char *label; };
+
+	std::vector<Region> equip_regions()
+	{
+		std::vector<Region> r = { { g_pgd, 0x1000, "PlayerGameData" } };
+		size_t off = 0;
+		if (const uintptr_t e = find_child(g_pgd, 0x1000, g_vt_egd, off)) r.push_back({ e, 0x800, "EquipGameData (pointer)" });
+		return r;
+	}
+
+	bool search_equipment()
+	{
+		for (const Region &rg : equip_regions())
+		{
+			std::vector<int32_t> v(rg.size / 4);
+			if (!mem::copy(rg.base, v.data(), rg.size)) continue;
+			for (size_t i = 0; i + 4 <= v.size(); ++i)
+				if (equip_of(v[i], 'p') && equip_of(v[i + 1], 'p') && equip_of(v[i + 2], 'p') && equip_of(v[i + 3], 'p'))
+				{
+					g_equip_base = rg.base; g_armour_off = i * 4; g_equip_found = true;
+					std::string around;
+					for (size_t k = i >= 16 ? i - 16 : 0; k < std::min(v.size(), i + 16); ++k)
+					{
+						char t[48]; std::snprintf(t, sizeof(t), " %+d:%d", int(k) - int(i), v[k]); around += t;
+					}
+					logf("Armour ids at %s+0x%zX: %d %d %d %d (%s, %s, %s, %s); ints around:%s", rg.label, g_armour_off, v[i], v[i + 1], v[i + 2], v[i + 3],
+						equip_of(v[i], 'p')->name.c_str(), equip_of(v[i + 1], 'p')->name.c_str(), equip_of(v[i + 2], 'p')->name.c_str(), equip_of(v[i + 3], 'p')->name.c_str(), around.c_str());
+					return true;
+				}
+		}
+		return false;
+	}
+
+	// Our own sum: armour + any weapon ids in the 16 ints before it; ring ids in the 12 after it.
+	float equipped_weight(float &ring_factor, std::string &items)
+	{
+		std::vector<int32_t> v(32);
+		ring_factor = 1.f;
+		if (!mem::copy(g_equip_base + g_armour_off - 64, v.data(), v.size() * 4)) return -1;
+		float sum = 0;
+		for (int k = 0; k < 16; ++k)
+			if (const Equip *e = equip_of(v[k], 'w')) { sum += e->weight; if (e->weight > 0) items += e->name + ", "; }
+		for (int k = 16; k < 20; ++k)
+			if (const Equip *e = equip_of(v[k], 'p')) { sum += e->weight; if (e->weight > 0) items += e->name + ", "; }
+		for (int k = 20; k < 32; ++k)
+		{
+			if (v[k] == kHavelsRing && equip_of(v[k], 'r')) ring_factor *= 1.5f;
+			if (v[k] == kRingOfFavor && equip_of(v[k], 'r')) ring_factor *= 1.2f;
+		}
+		return sum;
+	}
+
+	// The game's own figures: a float equal to our sum, with a bigger whole-ish number (the maximum) near it.
+	void search_game_load(float sum)
+	{
+		if (sum <= 0.5f) return;
+		std::string seen;
+		uintptr_t bases[3] = { g_pgd, g_player, g_equip_base };
+		const char *labels[3] = { "PlayerGameData", "PlayerIns", "equipment block" };
+		for (int b = 0; b < 3; ++b)
+		{
+			std::vector<float> f(0x2000 / 4);
+			if (!mem::copy(bases[b], f.data(), f.size() * 4)) continue;
+			for (size_t i = 0; i < f.size(); ++i)
+				if (std::isfinite(f[i]) && std::fabs(f[i] - sum) < 0.15f)
+				{
+					char t[160]; std::snprintf(t, sizeof(t), " %s+0x%zX (next %.2f, prev %.2f)", labels[b], i * 4, i + 1 < f.size() ? f[i + 1] : 0.f, i ? f[i - 1] : 0.f);
+					seen += t;
+					for (int d : { 1, -1, 2, -2 })
+					{
+						const size_t k = i + d;
+						if (k < f.size() && std::isfinite(f[k]) && f[k] >= 40.f && f[k] <= 400.f && f[k] >= sum && !g_game_load_found)
+						{
+							g_game_load_found = true; g_game_load_base = bases[b]; g_game_load_off = i * 4;
+							logf("Game's equip load at %s+0x%zX = %.2f, maximum beside it at %+d = %.2f", labels[b], i * 4, f[i], d * 4, f[k]);
+						}
+					}
+				}
+		}
+		logf("Floats equal to our equip-load sum %.2f:%s", sum, seen.empty() ? " none" : seen.c_str());
+	}
+
+	// ---------- effects ----------
+
+	bool valid_effect(int id) { return id > 0 && g_effects.count(id); }
+
+	bool node_has_anchor(uintptr_t node, size_t &id_off)
+	{
+		std::vector<int32_t> v(0x100 / 4);
+		if (!mem::copy(node, v.data(), 0x100)) return false;
+		for (size_t i = 0; i < v.size(); ++i)
+			if (v[i] == kAnchorEffect) { id_off = i * 4; return true; }
+		return false;
+	}
+
+	int read_id(uintptr_t node) { int32_t id = 0; return mem::plausible_ptr(node) && mem::read(node + g_id_off, id) ? id : 0; }
+
+	bool search_effect_list()
+	{
+		std::vector<uintptr_t> top(0x100 / 8);
+		if (!mem::copy(g_se, top.data(), 0x100)) return false;
+		for (size_t q = 1; q < top.size(); ++q)
+		{
+			if (!mem::plausible_ptr(top[q])) continue;
+			size_t id_off = 0;
+			uintptr_t node = 0; int depth = 1; size_t q2 = 0;
+			if (node_has_anchor(top[q], id_off)) node = top[q];
+			else
+			{
+				std::vector<uintptr_t> mid(0x80 / 8);
+				if (!mem::copy(top[q], mid.data(), 0x80)) continue;
+				for (size_t r = 0; r < mid.size() && !node; ++r)
+					if (mem::plausible_ptr(mid[r]) && node_has_anchor(mid[r], id_off)) { node = mid[r]; depth = 2; q2 = r * 8; }
+			}
+			if (!node) continue;
+			// The anchor node may be anywhere in the list: find its link fields.
+			g_id_off = id_off;
+			std::vector<uintptr_t> nb(0x80 / 8);
+			if (!mem::copy(node, nb.data(), 0x80)) continue;
+			std::vector<size_t> links;
+			for (size_t r = 0; r < nb.size(); ++r)
+				if (nb[r] != node && valid_effect(read_id(nb[r]))) links.push_back(r * 8);
+			g_head_off = q * 8; g_head_depth = depth; g_head_off2 = q2; g_link_offs = links; g_list_found = true;
+			std::string ls; for (size_t l : links) { char t[48]; std::snprintf(t, sizeof(t), " +0x%zX (-> %d)", l, read_id(nb[l / 8])); ls += t; }
+			logf("Effect list: SpecialEffect at PlayerIns+0x%zX; first node via SpecialEffect+0x%zX%s; effect id at node+0x%zX; links:%s",
+				g_se_off, g_head_off, depth == 2 ? (" then +0x" + std::to_string(q2)).c_str() : "", g_id_off, ls.empty() ? " none found" : ls.c_str());
+			return true;
+		}
+		return false;
+	}
+
+	std::vector<int> read_effects()
+	{
+		std::vector<int> ids;
+		uintptr_t node = 0;
+		if (!mem::read(g_se + g_head_off, node)) return ids;
+		if (g_head_depth == 2 && !mem::read(node + g_head_off2, node)) return ids;
+		std::set<uintptr_t> seen;
+		std::vector<uintptr_t> todo = { node };
+		while (!todo.empty() && seen.size() < 200)
+		{
+			const uintptr_t n = todo.back(); todo.pop_back();
+			if (!mem::plausible_ptr(n) || !seen.insert(n).second) continue;
+			const int id = read_id(n);
+			if (!valid_effect(id)) continue;
+			ids.push_back(id);
+			for (size_t l : g_link_offs) { uintptr_t next = 0; if (mem::read(n + l, next)) todo.push_back(next); }
+		}
+		return ids;
+	}
+
+	// ---------- loop ----------
+
+	void reset()
+	{
+		g_pgd = g_se = 0; g_equip_found = g_game_load_found = g_list_found = false;
+		g_next_equip_search = g_next_list_search = 0;
+	}
+
+	double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+	void tick()
+	{
+		const uintptr_t player = probe::player_object();
+		if (player != g_player) { g_player = player; reset(); }
+		static const uintptr_t vt_player = g_mod.vtable_of("PlayerIns@NS_FRPG");
+		if (!player || !vt_is(player, vt_player)) { std::lock_guard l(g_lock); g_view = {}; return; }
+		const double t = now_s();
+		character::View v;
+
+		if (!g_pgd || !vt_is(g_pgd, g_vt_pgd))
+		{
+			g_pgd = find_child(player, 0x2000, g_vt_pgd, g_pgd_off);
+			if (g_pgd) logf("PlayerGameData at PlayerIns+0x%zX", g_pgd_off);
+			else
+			{
+				for (uintptr_t slot : g_mod.slots_pointing_to(g_vt_gdm))
+				{
+					uintptr_t gdm = 0; size_t off = 0;
+					if (mem::read(slot, gdm) && (g_pgd = find_child(gdm, 0x400, g_vt_pgd, off)))
+					{ logf("PlayerGameData at GameDataMan(exe+%llX)+0x%zX", slot - g_mod.base, off); break; }
+				}
+			}
+			if (!g_pgd) { std::lock_guard l(g_lock); g_view = {}; return; }
+			static std::string name; name = find_name();
+			std::lock_guard l(g_lock); g_view.name = name;
+			if (!g_logged_dump)
+			{
+				g_logged_dump = true;
+				std::vector<int32_t> d(0x400 / 4);
+				if (mem::copy(g_pgd, d.data(), 0x400))
+					for (size_t r = 0; r < d.size(); r += 16)
+					{
+						std::string row; for (size_t k = r; k < r + 16; ++k) { char t2[16]; std::snprintf(t2, sizeof(t2), " %d", d[k]); row += t2; }
+						logf("PGD +0x%03zX:%s", r * 4, row.c_str());
+					}
+			}
+		}
+		v.have = true;
+		{ std::lock_guard l(g_lock); v.name = g_view.name; }
+
+		// Equipment and load
+		if (!g_equip_found && t >= g_next_equip_search) { if (!search_equipment()) { logf("Armour ids not found in PlayerGameData yet"); } g_next_equip_search = t + 30; }
+		if (g_equip_found)
+		{
+			float factor = 1; std::string items;
+			const float sum = equipped_weight(factor, items);
+			static float last_sum = -2;
+			if (std::fabs(sum - last_sum) > 0.01f)
+			{
+				logf("Equipped weight (our sum) %.2f, ring factor %.2f: %s", sum, factor, items.c_str());
+				if (!g_game_load_found) search_game_load(sum);
+				last_sum = sum;
+			}
+			v.load = sum;
+			if (g_game_load_found)
+			{
+				float f[5] = {};
+				if (mem::copy(g_game_load_base + g_game_load_off - 8, f, sizeof(f)))
+				{
+					for (int k : { 3, 1, 4, 0 }) if (std::isfinite(f[k]) && f[k] >= 40.f && f[k] <= 400.f) { v.max_load = f[k]; break; }
+					if (std::isfinite(f[2]) && f[2] >= 0) { v.load = f[2]; v.load_from_game = true; }
+				}
+			}
+		}
+
+		// Effects
+		if (!g_se || !vt_is(g_se, g_vt_se))
+		{
+			g_se = find_child(player, 0x2000, g_vt_se, g_se_off);
+			if (g_se) logf("SpecialEffect at PlayerIns+0x%zX", g_se_off);
+		}
+		if (g_se && !g_list_found && t >= g_next_list_search)
+		{
+			if (!search_effect_list()) logf("Effect %d not found under SpecialEffect yet", kAnchorEffect);
+			g_next_list_search = t + 30;
+		}
+		if (g_list_found)
+		{
+			const std::vector<int> ids = read_effects();
+			static std::vector<int> last;
+			if (ids != last)
+			{
+				std::string s; for (int id : ids) { s += " " + std::to_string(id); const Effect &e = g_effects[id]; if (!e.name.empty()) s += " (" + e.name + ")"; }
+				logf("Active effects (%zu):%s", ids.size(), s.c_str());
+				last = ids;
+			}
+			std::set<std::string> names;
+			for (int id : ids) { const Effect &e = g_effects[id]; if (e.icon >= 0 && !e.name.empty() && names.insert(e.name).second) v.effects.push_back(e.name); }
+		}
+		std::lock_guard l(g_lock); g_view = v;
+	}
+
+	void run()
+	{
+		if (!g_mod.init()) return;
+		g_vt_pgd = g_mod.vtable_of("PlayerGameData@NS_FRPG");
+		g_vt_se = g_mod.vtable_of("SpecialEffect@NS_FRPG");
+		g_vt_egd = g_mod.vtable_of("EquipGameData@NS_FRPG");
+		g_vt_gdm = g_mod.vtable_of("GameDataMan@NS_FRPG");
+		logf("Character panel vtables (RVA): PlayerGameData %llX, SpecialEffect %llX, EquipGameData %llX, GameDataMan %llX",
+			g_vt_pgd ? g_vt_pgd - g_mod.base : 0, g_vt_se ? g_vt_se - g_mod.base : 0, g_vt_egd ? g_vt_egd - g_mod.base : 0, g_vt_gdm ? g_vt_gdm - g_mod.base : 0);
+		while (g_running)
+		{
+			tick();
+			std::this_thread::sleep_for(std::chrono::milliseconds(500));
+		}
+	}
+}
+
+namespace character
+{
+	void start(const std::wstring &base)
+	{
+		if (g_running.exchange(true)) return;
+		load_tables(base);
+		std::thread(run).detach();
+	}
+	void stop() { g_running = false; }
+	View view() { std::lock_guard l(g_lock); return g_view; }
+}

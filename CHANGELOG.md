@@ -10,6 +10,8 @@
 - The pin list opens on a "Quest Objectives" page (route steps to follow; filled in a later build).
 - **More markers**: bosses (red horned skull), fog gates (misty doorway), NPCs and merchants (blue figure), item pickups (glowing dot) and area entrances (green doorway), each with its own on/off switch and its own page in the pin list. "Most markers shown" now counts per kind. Farther markers are drawn smaller and dimmer, so the nearest stands out when two share a direction.
 - Area entrances now come from the game's collision shapes: 98 spots where two areas' ground meets (before: 40 guessed from where enemies stand), including Anor Londo, the Great Hollow and the Oolacile areas.
+- **Character panel** (top right, under the objectives): your character's name, the area you're in, your position, equip load and active effects (rings, spells, items). Test build: it searches the game's memory and logs what it finds.
+- **Area entrances from the game's collision shapes**: about 100 entrances, placed where two areas' ground meets, including Anor Londo, the Great Hollow and Oolacile.
 - Firekeeper reads files whose compressed data lacks the final checksum (some texture and text mods ship them).
 - Firekeeper reads map layout (`.msb`) and text (`.fmg`) files, and writes the compass's marker list: `python -m firekeeper.compass "<game folder>"`.
 

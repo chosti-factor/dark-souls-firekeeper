@@ -174,6 +174,16 @@ class TestCompassMarkers(unittest.TestCase):
         markers = compass.bonfires(__import__("pathlib").Path(S["game_dir"]))
         self.assertGreater(len(markers), 40)
 
+    def test_character_panel_files(self):
+        import tempfile, pathlib
+        from firekeeper import compass
+        data = compass.GameData(pathlib.Path(S["game_dir"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            fx, eq = pathlib.Path(tmp, "fx.tsv"), pathlib.Path(tmp, "eq.tsv")
+            self.assertGreater(compass.write_effects(data, fx), 500)
+            self.assertIn("\tHavel's Ring", eq.read_text(encoding="utf-8") if compass.write_equipment(data, eq) else "")
+            self.assertIn("125000\t-1", fx.read_text(encoding="utf-8"))  # the merge's effect: no icon
+
     def test_all_kinds(self):
         from firekeeper import compass
         markers = compass.all_markers(__import__("pathlib").Path(S["game_dir"]))

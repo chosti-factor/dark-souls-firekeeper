@@ -540,7 +540,7 @@ namespace
 
 	void run()
 	{
-		log("Firekeeper Compass test build 2d started");
+		log("Firekeeper Compass test build 4a started");
 		if (!g_mod.init()) { log("Could not read the game exe's sections; stopping"); return; }
 		log("Game exe at %llX, image size %llX", g_mod.base, g_mod.image.hi - g_mod.image.lo);
 		HMODULE xi = LoadLibraryW(L"xinput1_4.dll");
@@ -598,6 +598,8 @@ namespace probe
 	void note(const char *text) { log("%s", text); }
 
 	bool live_position(Vec3 &p) { return read_position(p); }
+
+	uintptr_t player_object() { return g_player; }
 
 	bool heading_from(uintptr_t matrix, int variant, float &deg)
 	{

@@ -475,6 +475,78 @@ def write_markers(game: Path, target: Path) -> int:
     return len(markers)
 
 
+AREA_CELL = 4.0   # metres; the area map is a grid of AREA_CELL x AREA_CELL columns
+
+
+def write_areas(data: GameData, target: Path) -> int:
+    """Area map for the stats panel: for every 4 m column (x, z) that an area's floor crosses, the
+    floor's lowest and highest y. The add-on picks the column entry whose floor is nearest under the
+    player. Ground collisions only; unnamed ground takes its map's default name."""
+    cells = {}
+    for place, _, tris in ground_surfaces(data):
+        for a, b, c, is_floor in tris:
+            if not is_floor:
+                continue
+            xs, ys, zs = (a[0], b[0], c[0]), (a[1], b[1], c[1]), (a[2], b[2], c[2])
+            for ix in range(math.floor(min(xs) / AREA_CELL), math.floor(max(xs) / AREA_CELL) + 1):
+                for iz in range(math.floor(min(zs) / AREA_CELL), math.floor(max(zs) / AREA_CELL) + 1):
+                    lo, hi = cells.get((ix, iz, place), (1e9, -1e9))
+                    cells[(ix, iz, place)] = (min(lo, min(ys)), max(hi, max(ys)))
+    names = {}
+    lines = []
+    for (ix, iz, place), (lo, hi) in sorted(cells.items()):
+        name = names.setdefault(place, data.text("Place_name", place))
+        lines.append(f"{ix}\t{iz}\t{lo:.1f}\t{hi:.1f}\t{name}")
+    target.write_text(f"# cell {AREA_CELL}\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    return len(lines)
+
+
+def write_effects(data: GameData, target: Path) -> int:
+    """Every SpEffectParam row: id, icon (-1 = none) and English row name, for the stats panel. The
+    add-on recognises effect ids in memory with the full list and shows those with an icon."""
+    from .formats import param as _param
+    from . import refdata
+    from .formats import bnd3, paramdef
+    dex = paramdef.Paramdex(refdata.paramdex_dir("DS1R"))
+    lines = []
+    for f in bnd3.BND3.read(_read_dcx(data.game / "param" / "GameParam" / "GameParam.parambnd.dcx")).files:
+        if f.name.split("\\")[-1].split(".")[0] != "SpEffectParam":
+            continue
+        p = _param.Param.read(f.data)
+        dfn = dex.get(p.param_type, p.row_size)
+        for row in p.rows:
+            icon = dfn.decode(row.data)["iconId"]
+            name = (row.name or "").strip()
+            for prefix in ("[Spell] ", "[Item] ", "[Miracle] ", "[Pyromancy] "):
+                name = name.removeprefix(prefix)
+            lines.append(f"{row.id}\t{icon}\t{name}")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return len(lines)
+
+
+def write_equipment(data: GameData, target: Path) -> int:
+    """Weights for the stats panel's equip load: w = weapon (per infusion row; +levels share it),
+    p = armour, r = ring. Names from item.msgbnd."""
+    from .formats import param as _param, bnd3, paramdef
+    from . import refdata
+    dex = paramdef.Paramdex(refdata.paramdex_dir("DS1R"))
+    kinds = {"EquipParamWeapon": ("w", "Weapon_name"), "EquipParamProtector": ("p", "Armor_name"),
+             "EquipParamAccessory": ("r", "Accessory_name")}
+    lines = []
+    for f in bnd3.BND3.read(_read_dcx(data.game / "param" / "GameParam" / "GameParam.parambnd.dcx")).files:
+        name = f.name.split("\\")[-1].split(".")[0]
+        if name not in kinds:
+            continue
+        kind, fmg_name = kinds[name]
+        p = _param.Param.read(f.data)
+        dfn = dex.get(p.param_type, p.row_size)
+        for row in p.rows:
+            weight = dfn.decode(row.data)["weight"]
+            lines.append(f"{kind}\t{row.id}\t{weight:.2f}\t{data.text(fmg_name, row.id)}")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return len(lines)
+
+
 if __name__ == "__main__":
     import collections
     game_dir = Path(sys.argv[1])
@@ -482,3 +554,7 @@ if __name__ == "__main__":
     count = write_markers(game_dir, out)
     kinds = collections.Counter(line.split("\t")[0] for line in out.read_text(encoding="utf-8").splitlines())
     print(f"Wrote {count} markers: " + ", ".join(f"{k} {n}" for k, n in kinds.items()))
+    data = GameData(game_dir)
+    print(f"Wrote {write_areas(data, game_dir / 'FirekeeperCompass-areas.tsv')} area cells, "
+          f"{write_effects(data, game_dir / 'FirekeeperCompass-effects.tsv')} effects, "
+          f"{write_equipment(data, game_dir / 'FirekeeperCompass-equipment.tsv')} equipment weights")

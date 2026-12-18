@@ -29,7 +29,9 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   ones stay bright; nearer markers are drawn on top.
 - Stats on the HUD (user, 2026-12-18): "any way to see the x/y in the hud when our compass objectives are up?
   Like some basic character stats that are not easy to find (you need to go through several button presses
-  to find). Might be a nice addition." Proposed, waiting for the user's pick of stats.
+  to find). Might be a nice addition." Proposed coordinates, load, stats; the
+  user's pick: "character name, equip load, active status effects, area name if it is easy to
+  find/extrapolate from what we have)". Test build 4a: character panel under the objectives list.
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
@@ -56,6 +58,19 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 2c | User: hidden at the title, in the Start menu and mostly during loads, "except partially during loading screens with the bonfire in the corner. it would appear prematurely"; B no longer rolls ("its fine"). |
 | 2d | After a load the compass waits until you move or turn the camera (or 60 s); loading-flag candidates logged. Also: holding D-pad up/down (or arrow keys) in the pin list scrolls (user: "it would be nice if i hold dpad up down in the objectives menu, that the selection would move"). Not yet tested. |
 | 3 | All marker kinds: 46 bonfires, 28 bosses, 46 fog gates, 70 NPCs and merchants, 420 item pickups, 40 area entrances (approximate; option A: objects too, 80 m, Kiln/Firelink Altar only with each other). Own icon per kind; "most markers shown" counts per kind. Not yet tested. |
+| 4a | Character panel: name, area (from the collision map), position, equip load, active effects; the memory layout is searched for and logged. 98 area entrances from collision shapes. Not yet tested. |
+
+## Test build 4a: what to try, what the log should say
+
+Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, fade, loading screens).
+
+| Try | Expect on screen | Expect in the log |
+|---|---|---|
+| Load a character | Panel top right, under the objectives: your name as its title, Area, Position x y z, Equip load, Effects | `Character panel: 851 effects, 1610 equipment weights loaded`, `Area map: ... columns`, `PlayerGameData at PlayerIns+0x...`, `Name candidates in PlayerGameData (...)`, 16 `PGD +0x...` lines |
+| Walk between areas (Firelink -> Undead Burg, Parish) | Area changes near the real border | (nothing) |
+| Open Equipment, note "Equip Load" there; change a piece of armour | Panel's load follows the game's number (ours is our own sum until the game's value is found) | `Armour ids at ...`, `Equipped weight (our sum) ...`, `Floats equal to our equip-load sum ...`, ideally `Game's equip load at ... maximum beside it` |
+| Put on a ring with an icon (e.g. Hornet Ring), cast a buff, eat an item | Its name under Effects; gone when it ends | `SpecialEffect at PlayerIns+0x...`, `Effect list: ...`, `Active effects (N): ...` |
+| Settings: untick "Show character panel" | Panel gone | (nothing) |
 
 ## Test build 3: what to try, what the log should say
 

@@ -35,4 +35,6 @@ namespace probe
 	void note(const char *text);
 	// Player position read now (FieldArea+0x110); false until the game has one.
 	bool live_position(Vec3 &p);
+	// The current PlayerIns object, 0 while none is loaded.
+	uintptr_t player_object();
 }

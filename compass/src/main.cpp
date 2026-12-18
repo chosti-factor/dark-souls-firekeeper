@@ -17,6 +17,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include "character.hpp"
 #include "input.hpp"
 #include "probe.hpp"
 
@@ -30,7 +32,7 @@ namespace
 	std::wstring g_base_path; // ...\FirekeeperCompass
 
 	// Settings (saved in ReShade.ini, section [FirekeeperCompass]).
-	bool g_show_bar = true, g_show_debug = false, g_show_objectives = true, g_show_far_grey = false, g_hide_in_menus = true;
+	bool g_show_bar = true, g_show_debug = false, g_show_objectives = true, g_show_far_grey = false, g_hide_in_menus = true, g_show_character = true;
 	float g_max_distance = 120.f;
 	int g_max_markers = 5;
 
@@ -55,8 +57,46 @@ namespace
 		for (int i : g_pin_order) out << key_of(g_markers[i]) << "\n";
 	}
 
+	// Area map (FirekeeperCompass-areas.tsv, from the game's collision shapes): per 4 m column, each area's
+	// floor height range. The area is the one whose floor is nearest the player's height.
+	struct AreaSpan { float lo, hi; int name; };
+	std::unordered_map<long long, std::vector<AreaSpan>> g_areas;
+	std::vector<std::string> g_area_names;
+	float g_area_cell = 4.f;
+	long long area_key(int ix, int iz) { return (static_cast<long long>(ix) << 32) ^ static_cast<unsigned int>(iz); }
+
+	void load_areas()
+	{
+		std::ifstream in(g_base_path + L"-areas.tsv");
+		std::string line; std::map<std::string, int> ids;
+		while (std::getline(in, line))
+		{
+			if (line.rfind("# cell ", 0) == 0) { g_area_cell = std::stof(line.substr(7)); continue; }
+			std::istringstream ls(line); std::string ix, iz, lo, hi, name;
+			if (!(std::getline(ls, ix, '\t') && std::getline(ls, iz, '\t') && std::getline(ls, lo, '\t') && std::getline(ls, hi, '\t') && std::getline(ls, name))) continue;
+			auto [it, added] = ids.try_emplace(name, int(g_area_names.size()));
+			if (added) g_area_names.push_back(name);
+			g_areas[area_key(std::stoi(ix), std::stoi(iz))].push_back({ std::stof(lo), std::stof(hi), it->second });
+		}
+		probe::note(("Area map: " + std::to_string(g_areas.size()) + " columns, " + std::to_string(g_area_names.size()) + " areas").c_str());
+	}
+
+	const char *area_at(const Vec3 &p)
+	{
+		const auto it = g_areas.find(area_key(int(std::floor(p.x / g_area_cell)), int(std::floor(p.z / g_area_cell))));
+		if (it == g_areas.end()) return nullptr;
+		float best = 1e9f; int name = -1;
+		for (const AreaSpan &a : it->second)
+		{
+			const float d = p.y >= a.lo - 2.f && p.y <= a.hi + 2.f ? 0.f : std::min(std::fabs(p.y - a.lo), std::fabs(p.y - a.hi));
+			if (d < best) { best = d; name = a.name; }
+		}
+		return name >= 0 && best < 15.f ? g_area_names[name].c_str() : nullptr;
+	}
+
 	void load_files()
 	{
+		load_areas();
 		std::ifstream in(g_base_path + L"-markers.tsv");
 		std::string line;
 		while (std::getline(in, line))
@@ -320,9 +360,10 @@ namespace
 
 	// ---------- objectives list (top right) ----------
 
-	void draw_objectives()
+	float draw_objectives()
 	{
-		if (!g_show_objectives || g_pin_order.empty()) return;
+		ImGuiIO &io0 = ImGui::GetIO();
+		if (!g_show_objectives || g_pin_order.empty()) return 120.f * io0.DisplaySize.y / 1080.f;
 		Vec3 p; const bool hp = probe::live_position(p);
 		ImGuiIO &io = ImGui::GetIO();
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
@@ -346,6 +387,50 @@ namespace
 				text(dl, fs, x1 - ts.x - 16.f * s, y, col(210, 200, 180, 0.9f), d);
 				if (std::fabs(dy) > 3.f) arrow(dl, x1 - 6.f * s, y + fs * 0.55f, 4.5f * s, dy > 0, col(210, 200, 180, 0.9f));
 			}
+			y += row;
+		}
+		return y + row * 0.6f;
+	}
+
+	// ---------- character panel (top right, under the objectives) ----------
+
+	void draw_character(float y)
+	{
+		if (!g_show_character) return;
+		const character::View c = character::view();
+		Vec3 p; const bool hp = probe::live_position(p);
+		ImGuiIO &io = ImGui::GetIO();
+		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
+		const float s = io.DisplaySize.y / 1080.f, fs = 16.f * s, row = fs * 1.4f;
+		const float width = 380.f * s, x1 = io.DisplaySize.x - 40.f * s, x0 = x1 - width;
+		std::vector<std::pair<std::string, std::string>> lines;
+		const char *area = hp ? area_at(p) : nullptr;
+		lines.push_back({ "Area", area ? area : "unknown" });
+		if (hp) { char b[64]; std::snprintf(b, sizeof(b), "%.0f  %.0f  %.0f", p.x, p.y, p.z); lines.push_back({ "Position x y z", b }); }
+		if (c.load >= 0)
+		{
+			char b[96];
+			if (c.max_load > 0)
+			{
+				const float pct = 100.f * c.load / c.max_load;
+				std::snprintf(b, sizeof(b), "%.1f / %.1f  (%.0f%%, %s)", c.load, c.max_load, pct, pct < 25 ? "light" : pct <= 50 ? "medium" : pct <= 100 ? "heavy" : "overloaded");
+			}
+			else std::snprintf(b, sizeof(b), "%.1f  (maximum not found yet)", c.load);
+			lines.push_back({ "Equip load", b });
+		}
+		else if (c.have) lines.push_back({ "Equip load", "searching..." });
+		std::string fx;
+		for (const std::string &e : c.effects) fx += (fx.empty() ? "" : ", ") + e;
+		if (c.have) lines.push_back({ "Effects", fx.empty() ? "none" : fx });
+		const std::string title = c.name.empty() ? "Character" : c.name;
+		const float bottom = y + row * (1.3f + float(lines.size()));
+		dl->AddRectFilledMultiColor({ x0 - 20.f * s, y - 8.f * s }, { x1 + 10.f * s, bottom }, col(0, 0, 0, 0), col(0, 0, 0, 0.45f), col(0, 0, 0, 0.45f), col(0, 0, 0, 0));
+		text(dl, fs * 1.1f, x0, y, col(235, 225, 200, 0.95f), title.c_str());
+		y += row * 1.3f;
+		for (auto &[label, value] : lines)
+		{
+			text(dl, fs, x0, y, col(200, 190, 170, 0.85f), label.c_str());
+			text(dl, fs, x0 + 130.f * s, y, col(240, 232, 215, 0.95f), value.c_str());
 			y += row;
 		}
 	}
@@ -474,6 +559,7 @@ namespace
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowBar", g_show_bar);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowTestInfo", g_show_debug);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowObjectives", g_show_objectives);
+		reshade::get_config_value(rt, "FirekeeperCompass", "ShowCharacter", g_show_character);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
 		reshade::get_config_value(rt, "FirekeeperCompass", "HideInMenus", g_hide_in_menus);
 		reshade::get_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
@@ -486,6 +572,7 @@ namespace
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowBar", g_show_bar);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowTestInfo", g_show_debug);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowObjectives", g_show_objectives);
+		reshade::set_config_value(rt, "FirekeeperCompass", "ShowCharacter", g_show_character);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
 		reshade::set_config_value(rt, "FirekeeperCompass", "HideInMenus", g_hide_in_menus);
 		reshade::set_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
@@ -505,6 +592,7 @@ namespace
 			input::install();
 			load_settings(rt);
 			load_files();
+			character::start(g_base_path);
 			g_started = true;
 		}
 		// Only in game (a character loaded, not at the title or a loading screen), and not while a game menu
@@ -514,7 +602,7 @@ namespace
 		if (!hidden)
 		{
 			if (g_show_bar) draw_compass(v);
-			draw_objectives();
+			draw_character(draw_objectives());
 		}
 		if (v.in_game || g_menu) draw_menu();
 		else input::take_pressed(); // drop presses made while not in game
@@ -525,6 +613,7 @@ namespace
 		bool changed = false;
 		changed |= ImGui::Checkbox("Show compass bar", &g_show_bar);
 		changed |= ImGui::Checkbox("Show objectives list (top right)", &g_show_objectives);
+		changed |= ImGui::Checkbox("Show character panel (name, area, position, equip load, effects)", &g_show_character);
 		ImGui::TextUnformatted("Marker kinds on the compass (pinned ones always show):");
 		for (Kind &k : g_kinds) changed |= ImGui::Checkbox(k.label, &k.shown);
 		changed |= ImGui::SliderFloat("Marker range (m)", &g_max_distance, 30.f, 1000.f, "%.0f", 0);
@@ -554,6 +643,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
 		break;
 	case DLL_PROCESS_DETACH:
 		probe::stop();
+		character::stop();
 		reshade::unregister_addon(module);
 		break;
 	}
