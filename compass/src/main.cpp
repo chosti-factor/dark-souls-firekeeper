@@ -413,7 +413,7 @@ namespace
 			if (c.max_load > 0)
 			{
 				const float pct = 100.f * c.load / c.max_load;
-				std::snprintf(b, sizeof(b), "%.1f / %.1f  (%.0f%%, %s)", c.load, c.max_load, pct, pct < 25 ? "light" : pct <= 50 ? "medium" : pct <= 100 ? "heavy" : "overloaded");
+				std::snprintf(b, sizeof(b), "%.1f / %.1f%s  (%.0f%%, %s)", c.load, c.max_load, c.max_is_formula ? "*" : "", pct, pct < 25 ? "light" : pct <= 50 ? "medium" : pct <= 100 ? "heavy" : "overloaded");
 			}
 			else std::snprintf(b, sizeof(b), "%.1f  (maximum not found yet)", c.load);
 			lines.push_back({ "Equip load", b });

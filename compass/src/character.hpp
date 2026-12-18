@@ -13,6 +13,7 @@ namespace character
 		float load = -1;            // current equip load (sum of equipped weights), -1 = unknown
 		float max_load = -1;        // the game's maximum, -1 = not found yet
 		bool load_from_game = false; // load is the game's own value (found next to the max), not our sum
+		bool max_is_formula = false; // max_load = (40 + Endurance) x rings, not the game's own value
 		std::vector<std::string> effects; // active effects that have an icon in the game
 	};
 

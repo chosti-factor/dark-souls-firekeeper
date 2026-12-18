@@ -1,4 +1,4 @@
-// Character panel data (test build 4a). Everything is searched for at runtime and logged, so one play
+// Character panel data (test build 4b). Everything is searched for at runtime and logged, so one play
 // session tells which offsets are right:
 //  - PlayerGameData: an object with that class's vtable (RTTI), pointed to from PlayerIns (or GameDataMan);
 //  - name: UTF-16 strings inside PlayerGameData (all candidates logged, the first shown);
@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -113,7 +114,7 @@ namespace
 	const Equip *equip_of(int id, char kind)
 	{
 		auto it = g_equip.find(id);
-		if (it == g_equip.end() && kind == 'w' && id > 0) it = g_equip.find(id - id % 100); // +1..+15 share the row
+		if (it == g_equip.end() && (kind == 'w' || kind == 'p') && id > 0) it = g_equip.find(id - id % 100); // +1..+15 share the row (armour too: 353001)
 		return it != g_equip.end() && it->second.kind == kind ? &it->second : nullptr;
 	}
 
@@ -276,12 +277,82 @@ namespace
 		return false;
 	}
 
+	// Build 4a found no 125000 within two steps of SpecialEffect's first 0x100 bytes. Build 4b searches
+	// three pointer steps from PlayerIns (0x1000 bytes) and from SpecialEffect (0x400), and logs every path.
+	std::vector<size_t> g_path; uintptr_t g_path_root_kind = 0; // 0 = PlayerIns, 1 = SpecialEffect
+
+	bool deep_search()
+	{
+		struct Item { uintptr_t at; std::vector<size_t> path; };
+		std::vector<std::vector<size_t>> hits; std::vector<size_t> hit_id_off; std::vector<int> hit_root;
+		for (int root = 0; root < 2; ++root)
+		{
+			const uintptr_t base = root == 0 ? g_player : g_se;
+			if (!base) continue;
+			std::set<uintptr_t> seen; std::vector<Item> layer = { { base, {} } };
+			for (int depth = 0; depth <= 3 && !layer.empty(); ++depth)
+			{
+				std::vector<Item> next;
+				for (const Item &it : layer)
+				{
+					const size_t size = depth == 0 ? (root == 0 ? 0x1000 : 0x400) : 0x200;
+					std::vector<int32_t> v(size / 4);
+					if (!mem::copy(it.at, v.data(), size)) continue;
+					if (depth > 0)
+						for (size_t i = 0; i < v.size(); ++i)
+							if (v[i] == kAnchorEffect && hits.size() < 12) { hits.push_back(it.path); hit_id_off.push_back(i * 4); hit_root.push_back(root); }
+					if (depth == 3) continue;
+					for (size_t q = 0; q + 1 < v.size(); q += 2)
+					{
+						uintptr_t ptr = 0; std::memcpy(&ptr, &v[q], 8);
+						if (mem::plausible_ptr(ptr) && seen.insert(ptr).second && seen.size() < 6000)
+						{ Item n{ ptr, it.path }; n.path.push_back(q * 4); next.push_back(std::move(n)); }
+					}
+				}
+				layer = std::move(next);
+			}
+		}
+		std::string all;
+		for (size_t h = 0; h < hits.size(); ++h)
+		{
+			all += hit_root[h] == 0 ? " PlayerIns" : " SpecialEffect";
+			for (size_t o : hits[h]) { char t[24]; std::snprintf(t, sizeof(t), "->+0x%zX", o); all += t; }
+			char t[32]; std::snprintf(t, sizeof(t), " [id at +0x%zX];", hit_id_off[h]); all += t;
+		}
+		logf("Deep search for effect %d: %zu hits:%s", kAnchorEffect, hits.size(), all.empty() ? " none" : all.c_str());
+		if (hits.empty()) return false;
+		// Prefer a path through SpecialEffect, then the shortest.
+		size_t best = 0;
+		for (size_t h = 1; h < hits.size(); ++h)
+			if (hit_root[h] > hit_root[best] || (hit_root[h] == hit_root[best] && hits[h].size() < hits[best].size())) best = h;
+		g_path = hits[best]; g_path_root_kind = hit_root[best]; g_id_off = hit_id_off[best];
+		uintptr_t node = g_path_root_kind ? g_se : g_player;
+		for (size_t o : g_path) if (!mem::read(node + o, node)) return false;
+		std::vector<uintptr_t> nb(0x100 / 8);
+		if (!mem::copy(node, nb.data(), 0x100)) return false;
+		g_link_offs.clear();
+		std::string ls;
+		for (size_t r = 0; r < nb.size(); ++r)
+			if (nb[r] != node && valid_effect(read_id(nb[r]))) { g_link_offs.push_back(r * 8); char t[48]; std::snprintf(t, sizeof(t), " +0x%zX (-> %d)", r * 8, read_id(nb[r])); ls += t; }
+		logf("Effect list from the deep search: node links:%s", ls.empty() ? " none (only the one effect node)" : ls.c_str());
+		g_list_found = true; g_head_depth = -1;
+		return true;
+	}
+
 	std::vector<int> read_effects()
 	{
 		std::vector<int> ids;
 		uintptr_t node = 0;
-		if (!mem::read(g_se + g_head_off, node)) return ids;
-		if (g_head_depth == 2 && !mem::read(node + g_head_off2, node)) return ids;
+		if (g_head_depth == -1)
+		{
+			node = g_path_root_kind ? g_se : g_player;
+			for (size_t o : g_path) if (!mem::read(node + o, node)) return ids;
+		}
+		else
+		{
+			if (!mem::read(g_se + g_head_off, node)) return ids;
+			if (g_head_depth == 2 && !mem::read(node + g_head_off2, node)) return ids;
+		}
 		std::set<uintptr_t> seen;
 		std::vector<uintptr_t> todo = { node };
 		while (!todo.empty() && seen.size() < 200)
@@ -355,17 +426,22 @@ namespace
 			static float last_sum = -2;
 			if (std::fabs(sum - last_sum) > 0.01f)
 			{
-				logf("Equipped weight (our sum) %.2f, ring factor %.2f: %s", sum, factor, items.c_str());
+				int32_t st[8] = {};
+				for (int k = 0; k < 8; ++k) mem::read(g_pgd + 0x40 + k * 8, st[k]);
+				logf("Equipped weight (our sum) %.2f, ring factor %.2f: %s; stats at PGD+0x40 (step 8): %d %d %d %d %d %d %d %d (END assumed 3rd: max = 40 + END)",
+					sum, factor, items.c_str(), st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
 				if (!g_game_load_found) search_game_load(sum);
 				last_sum = sum;
 			}
 			v.load = sum;
+			int32_t endurance = 0;
+			if (mem::read(g_pgd + 0x50, endurance) && endurance >= 1 && endurance <= 99) { v.max_load = (40.f + endurance) * factor; v.max_is_formula = true; }
 			if (g_game_load_found)
 			{
 				float f[5] = {};
 				if (mem::copy(g_game_load_base + g_game_load_off - 8, f, sizeof(f)))
 				{
-					for (int k : { 3, 1, 4, 0 }) if (std::isfinite(f[k]) && f[k] >= 40.f && f[k] <= 400.f) { v.max_load = f[k]; break; }
+					for (int k : { 3, 1, 4, 0 }) if (std::isfinite(f[k]) && f[k] >= 40.f && f[k] <= 400.f) { v.max_load = f[k]; v.max_is_formula = false; break; }
 					if (std::isfinite(f[2]) && f[2] >= 0) { v.load = f[2]; v.load_from_game = true; }
 				}
 			}
@@ -379,7 +455,7 @@ namespace
 		}
 		if (g_se && !g_list_found && t >= g_next_list_search)
 		{
-			if (!search_effect_list()) logf("Effect %d not found under SpecialEffect yet", kAnchorEffect);
+			if (!search_effect_list() && !deep_search()) logf("Effect %d not found under SpecialEffect yet", kAnchorEffect);
 			g_next_list_search = t + 30;
 		}
 		if (g_list_found)

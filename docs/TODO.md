@@ -61,9 +61,10 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 2c | User: hidden at the title, in the Start menu and mostly during loads, "except partially during loading screens with the bonfire in the corner. it would appear prematurely"; B no longer rolls ("its fine"). |
 | 2d | After a load the compass waits until you move or turn the camera (or 60 s); loading-flag candidates logged. Also: holding D-pad up/down (or arrow keys) in the pin list scrolls (user: "it would be nice if i hold dpad up down in the objectives menu, that the selection would move"). Not yet tested. |
 | 3 | All marker kinds: 46 bonfires, 28 bosses, 46 fog gates, 70 NPCs and merchants, 420 item pickups, 40 area entrances (approximate; option A: objects too, 80 m, Kiln/Firelink Altar only with each other). Own icon per kind; "most markers shown" counts per kind. Not yet tested. |
-| 4a | Character panel: name, area (from the collision map), position, equip load, active effects; the memory layout is searched for and logged. 98 area entrances from collision shapes. Not yet tested. |
+| 4a | Character panel: name, area (from the collision map), position, equip load, active effects; the memory layout is searched for and logged. 98 area entrances from collision shapes. Tested: name found (PlayerGameData+0xA8); armour not found (upgraded armour ids are row + level); effects not found. |
+| 4b | Armour found with upgrade levels; maximum load = (40 + Endurance) x rings, marked "*"; deeper search for the effect list. Not yet tested. |
 
-## Test build 4a: what to try, what the log should say
+## Test build 4a/4b: what to try, what the log should say
 
 Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, fade, loading screens).
 
