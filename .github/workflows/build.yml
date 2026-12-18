@@ -38,10 +38,23 @@ jobs:
           v=$(python -c "import firekeeper; print(firekeeper.__version__)")
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME doesn't match __version__ $v"; exit 1; }
 
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Build the compass add-on (FirekeeperCompass.addon64)
+        working-directory: compass
+        run: |
+          xmake config -y -p windows -a x64 -m release
+          xmake build -y
+          Copy-Item build/windows/x64/release/FirekeeperCompass.addon64 ../dist/
+
       - uses: actions/upload-artifact@v4
         with:
           name: Firekeeper
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.addon64
 
       - name: Rolling test-build pre-release
         if: github.ref == 'refs/heads/main'
@@ -50,7 +63,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete test-build --cleanup-tag -y || true
-          gh release create test-build dist/Firekeeper-Setup.exe dist/Firekeeper.exe \
+          gh release create test-build dist/Firekeeper-Setup.exe dist/Firekeeper.exe dist/FirekeeperCompass.addon64 \
             --prerelease --target "$GITHUB_SHA" --title "Test build (latest main)" \
             --notes "Built automatically from ${GITHUB_SHA::7} on main. For testing; may be unfinished. Stable versions are the numbered releases."
 
@@ -62,8 +75,8 @@ jobs:
         run: |
           python packaging/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/Firekeeper-Setup.exe dist/Firekeeper.exe --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/Firekeeper-Setup.exe dist/Firekeeper.exe dist/FirekeeperCompass.addon64 --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/Firekeeper-Setup.exe dist/Firekeeper.exe \
+            gh release create "$GITHUB_REF_NAME" dist/Firekeeper-Setup.exe dist/Firekeeper.exe dist/FirekeeperCompass.addon64 \
               --title "Firekeeper ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
           fi

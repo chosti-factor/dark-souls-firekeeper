@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (in progress)
+
+- **Compass** (new, test builds): a ReShade add-on that draws a compass bar at the top of the screen. Nearby bonfires show as flames that grow as you get close, with an arrow when a bonfire is above or below you; the one you face shows its name and distance. Bonfire names are the ones from Better Bonfire's warp menu.
+- **Pinned objectives**: the controller's Back button (or F7) opens a list to pin bonfires; pinned ones always show on the compass and in an objectives list at the top right, and are kept between sessions. Back no longer opens the gestures menu.
+- Firekeeper reads map layout (`.msb`) and text (`.fmg`) files, and writes the compass's marker list: `python -m firekeeper.compass "<game folder>"`.
+
 ## 0.1.0 (2026-12-16)
 
 First public release. Dark Souls Remastered only.
