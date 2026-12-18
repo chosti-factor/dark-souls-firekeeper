@@ -1,0 +1,16 @@
+-- Firekeeper Compass: ReShade add-on (x64). Build: xmake config -y -p windows -a x64 -m release && xmake build -y
+set_project("FirekeeperCompass")
+set_version("0.1.0")
+add_rules("mode.release", "mode.releasedbg")
+set_languages("cxx23")
+
+target("FirekeeperCompass")
+    set_kind("shared")
+    set_extension(".addon64")
+    add_files("src/*.cpp")
+    add_includedirs("third_party/reshade/include", "third_party/reshade/imgui")
+    add_defines("UNICODE", "_UNICODE")
+    set_exceptions("cxx")
+    add_cxflags("/utf-8", {tools = "cl"})
+    set_runtimes("MT")
+    add_syslinks("user32", "kernel32")

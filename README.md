@@ -86,6 +86,7 @@ Uses the real game and mod files on this PC and skips what it can't find.
 
 ## Roadmap
 
+- **Compass** (in progress): a ReShade add-on that draws a compass bar with markers for bonfires, bosses, NPCs, items and area entrances, shows whether a marker is above or below you, and lists objectives to follow. Source in `compass/`. *High priority*
 - Item, weapon and armour names in item-lot and shop rows (from the game's text files). *Medium priority*
 - Dark Souls III and Elden Ring support (encrypted regulation files, newer formats). *Planned*
 - Dark Souls II: Scholar of the First Sin support. *Planned*
