@@ -4,9 +4,8 @@
 //  - the camera: the matrix at CameraMan+0x30, forward = row 2. Confirmed in build 1b. Build 2a still
 //    "learnt" a camera from running direction and switched to ChrCam+0x140, which follows the character's
 //    facing (left stick), so the learning is gone: the heading is always CameraMan+0x30;
-//  - whether a game menu is open: learnt from the Start button (controller) / Esc. Each press is logged
-//    with the 4-byte fields of MenuMan, GameMan, FadeMan and FrpgMenuSys that changed; a field that flips
-//    away from its in-game value on two openings, and back, becomes the "menu open" flag.
+//  - whether a game menu is open: MenuMan+0x50 != 0 (learnt in build 2b from Start presses). Each
+//    Start/Esc press still logs the rarely-changing MenuMan/GameMan/FadeMan/FrpgMenuSys fields it moved.
 // Logs to FirekeeperCompass.log next to the add-on. Reads only.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -268,7 +267,7 @@ namespace
 			if (best < 0 || f.opens > g_flags[best].opens ||
 				(f.opens == g_flags[best].opens && ch < g_watch[g_flags[best].w].changes[g_flags[best].i])) best = k;
 		}
-		if (best != g_flag && best >= 0)
+		if (best != g_flag && best >= 0 && false) // learning kept for the log only; the flag is fixed (see read_menu_state)
 		{
 			const Flag &f = g_flags[best];
 			log("Menu flag chosen: %s+0x%zX (in game %X; %d openings, %d closings, %d changes in all)", g_watch[f.w].cls, f.i * 4, f.rest,
@@ -277,11 +276,20 @@ namespace
 		}
 	}
 
-	bool menu_open_now()
+	// Learnt in build 2b (log 2026-12-18): MenuMan+0x50 is 0 in game and 8 with the Start menu open
+	// (5 openings, never otherwise moved by a press). Used directly now; other values are logged so we
+	// can see which menus (bonfire, shops, talk) set it.
+	constexpr size_t kMenuManState = 0x50;
+	uint32_t g_menu_state = 0;
+	bool menu_open_now() { return g_menu_state != 0; }
+
+	void read_menu_state()
 	{
-		if (g_flag < 0) return false;
-		const Flag &f = g_flags[g_flag];
-		return f.away;
+		Watched &w = g_watch[0]; // MenuMan
+		uintptr_t obj = 0, vt = 0; uint32_t v = 0;
+		if (!(w.slot && mem::read(w.slot, obj) && mem::read(obj, vt) && vt == w.vt && mem::read(obj + kMenuManState, v))) v = 0;
+		if (v != g_menu_state) log("Menu state (MenuMan+0x50): %X -> %X (%s)", g_menu_state, v, v ? "compass hidden" : "compass shown");
+		g_menu_state = v;
 	}
 
 	bool discover()
@@ -406,7 +414,7 @@ namespace
 		{
 			float h = 0; const bool hh = best >= 0 && probe::heading_from(g_cam[best].addr, best_v, h);
 			log("Status: position %.2f %.2f %.2f, heading %s%.0f, menu %s", pos.x, pos.y, pos.z, hh ? "" : "(none) ", h,
-				g_flag < 0 ? "flag not learnt yet" : menu_open_now() ? "open" : "closed");
+				menu_open_now() ? "open" : "closed");
 			g_next_status_log = now_s() + 10;
 		}
 
@@ -417,7 +425,8 @@ namespace
 		g_view.camera_variant = best_v;
 		g_view.variant_confirmed = confirmed;
 		g_view.have_heading = best >= 0;
-		g_view.in_game = g_player && have_pos && now_s() - g_loaded_at > 1.5;
+		const bool origin = std::fabs(pos.x) + std::fabs(pos.y) + std::fabs(pos.z) < 0.01f; // reads 0,0,0 during loads
+		g_view.in_game = g_player && have_pos && !origin && now_s() - g_loaded_at > 1.5;
 		g_view.menu_open = menu_open_now();
 		g_view.status = !g_player ? "waiting for a loaded character" : !have_pos ? "position not found" :
 			best < 0 ? "turn the camera: finding it" : !confirmed ? "run forward in a few directions: learning which way is forward" : "ready";
@@ -444,7 +453,7 @@ namespace
 
 	void run()
 	{
-		log("Firekeeper Compass test build 2b started");
+		log("Firekeeper Compass test build 2c started");
 		if (!g_mod.init()) { log("Could not read the game exe's sections; stopping"); return; }
 		log("Game exe at %llX, image size %llX", g_mod.base, g_mod.image.hi - g_mod.image.lo);
 		HMODULE xi = LoadLibraryW(L"xinput1_4.dll");
@@ -472,7 +481,7 @@ namespace
 			const bool start = ((xget && (xs.buttons & 0x0010)) || (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) && !input::menu_open();
 			if (start && !start_was) g_start_edge = true;
 			start_was = start;
-			if (ready && g_player && t >= next_watch) { watch_sample(g_start_edge.exchange(false)); next_watch = t + 0.1; }
+			if (ready && g_player && t >= next_watch) { watch_sample(g_start_edge.exchange(false)); read_menu_state(); next_watch = t + 0.1; }
 			if ((f8 && !f8_was) || (pad && !pad_was) || g_mark_requested.exchange(false))
 				if (ready) log_mark();
 			f8_was = f8; pad_was = pad;
@@ -522,8 +531,7 @@ namespace probe
 		if (v.have_position) { std::snprintf(b, sizeof(b), "Position: %.2f %.2f %.2f", v.position.x, v.position.y, v.position.z); out.push_back(b); }
 		std::snprintf(b, sizeof(b), "Forward axis: %s%s; marks logged: %d", variant_name(v.camera_variant), v.variant_confirmed ? " (confirmed)" : "", v.marks);
 		out.push_back(b);
-		std::snprintf(b, sizeof(b), "Menu flag: %s; Start/Esc presses seen: %d", g_flag < 0 ? "not learnt yet (open and close the game menu a few times)" :
-			v.menu_open ? "learnt, menu open" : "learnt, menu closed", g_start_presses);
+		std::snprintf(b, sizeof(b), "Game menu: %s (MenuMan+0x50 = %X); Start/Esc presses seen: %d", v.menu_open ? "open" : "closed", g_menu_state, g_start_presses);
 		out.push_back(b);
 		return out;
 	}

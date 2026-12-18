@@ -38,7 +38,8 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 1b | Camera confirmed (CameraMan+0x30 / ChrCam, forward = row 2; 205 of 220 running samples agree). Markers shown, but too many to read. |
 | 1c | Fewer, larger markers (5 nearest within 120 m, grow to 2x within 10 m). Not tested on its own; folded into 2a. |
 | 2a | Mostly worked: real names, pin list, pinning, objectives list. Steps 5 (pins kept after restart) and 6 (settings) not tried. Bugs: heading followed the left stick (log: the picker switched to ChrCam+0x140, which follows the character's facing); B that closed the list also rolled; compass showed in menus. |
-| 2b | Not yet tested. |
+| 2b | Log: camera stays on CameraMan+0x30 (10/10 and 8/10 running checks); menu flag learnt after 2 Start presses: MenuMan+0x50 (0 in game, 8 with the menu open; 5 of 5 presses); 3 warps seen (position unreadable for ~0.5 s, then 0,0,0 for a moment, then a new player object); pins kept after a restart (1 pinned at start). Settings not changed (no [FirekeeperCompass] in ReShade.ini). On-screen results not reported yet. |
+| 2c | Menu flag used directly (MenuMan+0x50 != 0), no learning wait; position 0,0,0 counts as loading. Not yet tested. |
 
 ## Test build 2b: what to try, what the log should say
 
