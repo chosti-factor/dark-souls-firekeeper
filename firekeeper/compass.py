@@ -98,7 +98,11 @@ def bonfires(game: Path) -> list[tuple[str, str, str, tuple[float, float, float]
 ITEM_CATEGORIES = {0x00000000: "Weapon_name", 0x10000000: "Armor_name", 0x20000000: "Accessory_name",
                    0x40000000: "Item_name"}  # ItemLotParam lotItemCategory -> item.msgbnd FMG
 FOG_ANIMATION = 7410            # the player's walk-through-fog animation (ForceAnimation 2003[18])
-BOSS_BAR = (2003, 11)           # DisplayBossHealthBar(state, entity, slot, NPC_name id)
+BOSS_BAR = (2003, 11)
+# Firelink Altar and the Kiln connect only to each other (reached by warp); some of their parts sit at
+# odd depths, which made false neighbours (Blighttown, the Catacombs...) at 80 m.
+ISOLATED_PLACES = {1800, 1801}
+ENTRANCE_REACH = 80.0           # metres between two areas' nearest spots to count them as neighbours           # DisplayBossHealthBar(state, entity, slot, NPC_name id)
 
 
 class GameData:
@@ -243,13 +247,13 @@ def items(data: GameData) -> list:
 
 def entrances(data: GameData) -> list:
     """Area entrances, APPROXIMATE: collision parts carry the area-name id but their shapes are in
-    separate Havok files, so each area is located by the enemies and spawn points standing on its
-    collisions. For each pair of neighbouring areas, the entrance is put on the spot inside the area
-    that is closest to the other area (within 40 m)."""
+    separate Havok files, so each area is located by the parts standing on its collisions (objects,
+    enemies, spawn points, dummies). For each pair of neighbouring areas, the entrance is put on the spot
+    inside the area that is closest to the other area, within ENTRANCE_REACH (80 m; 40 m found only 16)."""
     spots: dict[int, list] = {}
     for map_id, (parts, _) in data.maps.items():
         for part in parts:
-            if part.type in (2, 4, 10) and len(part.type_ints) > 7 and 0 <= part.type_ints[7] < len(parts):
+            if part.type in (1, 2, 4, 9, 10) and len(part.type_ints) > 7 and 0 <= part.type_ints[7] < len(parts):
                 place = parts[part.type_ints[7]].place_name()
                 if place:
                     spots.setdefault(place, []).append((map_id, part.position))
@@ -259,8 +263,10 @@ def entrances(data: GameData) -> list:
         for b, pb in spots.items():
             if a == b or not names[a] or not names[b] or names[a] == names[b]:
                 continue
+            if (a in ISOLATED_PLACES or b in ISOLATED_PLACES) and {a, b} != ISOLATED_PLACES:
+                continue
             best = min(((math.dist(x[1], y[1]), y) for x in pa for y in pb), default=None, key=lambda t: t[0])
-            if best and best[0] < 40:
+            if best and best[0] < ENTRANCE_REACH:
                 map_id, pos = best[1]
                 if not any(o[1].startswith(names[b] + " ") and math.dist(o[3], pos) < 15 for o in out):
                     out.append(("entrance", f"{names[b]} (from {names[a]})", map_id, pos))

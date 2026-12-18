@@ -52,13 +52,13 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 2b | Log: camera stays on CameraMan+0x30 (10/10 and 8/10 running checks); menu flag learnt after 2 Start presses: MenuMan+0x50 (0 in game, 8 with the menu open; 5 of 5 presses); 3 warps seen (position unreadable for ~0.5 s, then 0,0,0 for a moment, then a new player object); pins kept after a restart (1 pinned at start). Settings not changed (no [FirekeeperCompass] in ReShade.ini). On-screen results not reported yet. |
 | 2c | User: hidden at the title, in the Start menu and mostly during loads, "except partially during loading screens with the bonfire in the corner. it would appear prematurely"; B no longer rolls ("its fine"). |
 | 2d | After a load the compass waits until you move or turn the camera (or 60 s); loading-flag candidates logged. Also: holding D-pad up/down (or arrow keys) in the pin list scrolls (user: "it would be nice if i hold dpad up down in the objectives menu, that the selection would move"). Not yet tested. |
-| 3 | All marker kinds: 46 bonfires, 28 bosses, 46 fog gates, 70 NPCs and merchants, 420 item pickups, 16 area entrances (approximate). Own icon per kind; "most markers shown" counts per kind. Not yet tested. |
+| 3 | All marker kinds: 46 bonfires, 28 bosses, 46 fog gates, 70 NPCs and merchants, 420 item pickups, 40 area entrances (approximate; option A: objects too, 80 m, Kiln/Firelink Altar only with each other). Own icon per kind; "most markers shown" counts per kind. Not yet tested. |
 
 ## Test build 3: what to try, what the log should say
 
 | Try | Expect on screen | Expect in the log |
 |---|---|---|
-| Load a character | Icons per kind: flame (bonfire), red horned skull (boss), white misty doorway (fog gate), blue person (NPC / merchant), glowing dot (item), green door with arrow (area entrance) | `Loaded 626 markers, ...` |
+| Load a character | Icons per kind: flame (bonfire), red horned skull (boss), white misty doorway (fog gate), blue person (NPC / merchant), glowing dot (item), green door with arrow (area entrance) | `Loaded 650 markers, ...` |
 | Walk past a corpse with an item, an NPC, a fog gate | Each icon sits on the thing; its name shows when you face it | (nothing) |
 | Pick up an item | Its marker STAYS for now (hiding collected items needs the game's pickup flags: next build) | (nothing) |
 | Pin list: LB / RB through the pages | Quest Objectives (empty), Bonfires, Bosses / fog gates, NPCs and merchants, Area entrances, Items; nearest first | `Pinned <name>` |
@@ -72,8 +72,8 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 1. Done in build 3 (see the table above). Still to do: hide collected items (ItemLotParam's
    getItemFlagId, e.g. 51010000, read from the game's event flags in memory) and killed bosses;
    better area entrances. User: "could there be more than the 16 you found?" Options A (widen, ~45-50,
-   approximate), B (read the Havok collision shapes, near exact, fresh session), C (learn in game);
-   waiting for the user's pick.
+   approximate), B (read the Havok collision shapes, near exact, fresh session), C (learn in game).
+   User: "A now, B fresh session". A done (40 entrances); B runs in its own session.
 2. Quest Objectives in route order, in our own words, ticked from the game's event flags
    (boss killed, bell rung) where known.
 3. A "Compass" page in Firekeeper that writes the marker file (today: the command line only).
