@@ -154,3 +154,22 @@ class EventMerging(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FIRELINK_MSB = os.path.join(S["game_dir"] or "", "map", "MapStudio", "m10_02_00_00.msb")
+
+
+@unittest.skipUnless(S["game_dir"] and os.path.exists(FIRELINK_MSB), "Firelink Shrine map file not found")
+class TestCompassMarkers(unittest.TestCase):
+    def test_firelink_bonfire(self):
+        from firekeeper.formats import msb
+        bonfires = [p for p in msb.read_parts(FIRELINK_MSB) if p.model == "o0200"]
+        self.assertTrue(bonfires)
+        # Where the player stood at the Firelink bonfire in the compass test (within 1 m).
+        x, y, z = bonfires[0].position
+        self.assertLess(abs(x + 51.4) + abs(y + 60.6) + abs(z - 55.0), 3.0)
+
+    def test_marker_list(self):
+        from firekeeper import compass
+        markers = compass.bonfires(__import__("pathlib").Path(S["game_dir"]))
+        self.assertGreater(len(markers), 40)

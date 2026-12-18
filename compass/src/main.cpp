@@ -1,5 +1,6 @@
 // Firekeeper Compass: a compass bar for Dark Souls Remastered, as a ReShade add-on.
-// Test build 1: the bar turns with the camera; markers come in test build 2.
+// Test build 1b: the bar turns with the camera and shows bonfires from FirekeeperCompass-markers.tsv
+// (written by Firekeeper from the game's map files: python -m firekeeper.compass "<game folder>").
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -8,17 +9,43 @@
 #include <reshade.hpp>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
+#include <vector>
 #include "probe.hpp"
 
 extern "C" __declspec(dllexport) const char *NAME = "Firekeeper Compass";
-extern "C" __declspec(dllexport) const char *DESCRIPTION = "Compass bar for Dark Souls Remastered (test build 1: finds position, camera and area; logs to FirekeeperCompass.log).";
+extern "C" __declspec(dllexport) const char *DESCRIPTION = "Compass bar for Dark Souls Remastered (test build 1b: bonfire markers; logs to FirekeeperCompass.log).";
 
 namespace
 {
 	HMODULE g_self = nullptr;
 	bool g_started = false;
-	bool g_show_bar = true, g_show_debug = true;
+	bool g_show_bar = true, g_show_debug = true, g_show_markers = true;
+	float g_max_distance = 400.f; // metres (game units)
+
+	struct Marker { std::string kind, name, map; Vec3 pos; };
+	std::vector<Marker> g_markers;
+
+	void load_markers(const std::wstring &path)
+	{
+		std::ifstream in(path);
+		std::string line;
+		while (std::getline(in, line))
+		{
+			std::istringstream ls(line);
+			Marker m; std::string x, y, z;
+			if (std::getline(ls, m.kind, '\t') && std::getline(ls, m.name, '\t') && std::getline(ls, m.map, '\t') &&
+				std::getline(ls, x, '\t') && std::getline(ls, y, '\t') && std::getline(ls, z, '\t'))
+			{
+				m.pos = { std::stof(x), std::stof(y), std::stof(z) };
+				g_markers.push_back(m);
+			}
+		}
+		char msg[128]; std::snprintf(msg, sizeof(msg), "Loaded %zu markers", g_markers.size());
+		probe::note(msg);
+	}
 
 	float wrap180(float a) { a = std::fmod(a + 180.f, 360.f); if (a < 0) a += 360.f; return a - 180.f; }
 
@@ -32,13 +59,66 @@ namespace
 		return { v.x * k, v.y * k };
 	}
 
+	// Up/down arrow: a small filled triangle.
+	void arrow(ImDrawList *dl, float x, float y, float size, bool up, ImU32 c)
+	{
+		if (up) dl->AddTriangleFilled({ x - size, y + size * 0.6f }, { x + size, y + size * 0.6f }, { x, y - size * 0.6f }, c);
+		else dl->AddTriangleFilled({ x - size, y - size * 0.6f }, { x + size, y - size * 0.6f }, { x, y + size * 0.6f }, c);
+	}
+
+	void draw_markers(ImDrawList *dl, float cx, float w, float span, float top, float h, float s, float heading, ImFont *font, float fs)
+	{
+		Vec3 p;
+		if (!g_show_markers || !probe::live_position(p)) return;
+		const float mid = top + h * 0.5f;
+		int focus = -1; float focus_r = 6.f;
+		struct Shown { int i; float r, dist, dy; };
+		std::vector<Shown> shown;
+		for (int i = 0; i < int(g_markers.size()); ++i)
+		{
+			const Marker &m = g_markers[i];
+			const float dx = m.pos.x - p.x, dz = m.pos.z - p.z, dy = m.pos.y - p.y;
+			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (dist > g_max_distance || dist < 1.5f) continue;
+			const float r = wrap180(std::atan2(dx, dz) * 57.29578f - heading);
+			if (std::fabs(r) > span * 0.5f) continue;
+			shown.push_back({ i, r, dist, dy });
+			if (std::fabs(r) < focus_r) { focus_r = std::fabs(r); focus = int(shown.size()) - 1; }
+		}
+		for (int k = 0; k < int(shown.size()); ++k)
+		{
+			const Shown &m = shown[k];
+			const float x = cx + m.r / (span * 0.5f) * (w * 0.5f);
+			const float a = std::min(1.f, (1.f - std::fabs(m.r) / (span * 0.5f)) * 2.5f) * (k == focus ? 1.f : 0.85f);
+			const float sz = (k == focus ? 7.f : 5.5f) * s;
+			// Bonfire icon: an orange flame-like diamond.
+			dl->AddQuadFilled({ x, mid - sz * 1.4f }, { x + sz * 0.8f, mid }, { x, mid + sz }, { x - sz * 0.8f, mid }, col(255, 150, 40, a));
+			dl->AddQuadFilled({ x, mid - sz * 0.6f }, { x + sz * 0.35f, mid + sz * 0.1f }, { x, mid + sz * 0.6f }, { x - sz * 0.35f, mid + sz * 0.1f }, col(255, 230, 150, a));
+			if (m.dy > 3.f) arrow(dl, x + sz * 1.6f, mid - sz * 0.6f, 3.5f * s, true, col(235, 225, 200, a));
+			else if (m.dy < -3.f) arrow(dl, x + sz * 1.6f, mid + sz * 0.6f, 3.5f * s, false, col(235, 225, 200, a));
+		}
+		if (focus >= 0)
+		{
+			const Shown &m = shown[focus];
+			char line[200];
+			if (std::fabs(m.dy) > 3.f)
+				std::snprintf(line, sizeof(line), "%s   %.0f m   %.0f m %s", g_markers[m.i].name.c_str(), m.dist, std::fabs(m.dy), m.dy > 0 ? "above" : "below");
+			else
+				std::snprintf(line, sizeof(line), "%s   %.0f m", g_markers[m.i].name.c_str(), m.dist);
+			const ImVec2 ts = text_size(fs, line);
+			const float ty = top - ts.y - 4.f * s;
+			dl->AddText(font, fs, { cx - ts.x * 0.5f, ty }, col(245, 235, 210, 0.95f), line);
+			if (std::fabs(m.dy) > 3.f) arrow(dl, cx + ts.x * 0.5f + 9.f * s, ty + ts.y * 0.5f, 4.f * s, m.dy > 0, col(245, 235, 210, 0.95f));
+		}
+	}
+
 	void draw_compass(const ProbeView &v)
 	{
 		ImGuiIO &io = ImGui::GetIO();
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
 		const float s = io.DisplaySize.y / 1080.f;
 		const float w = io.DisplaySize.x * 0.38f, h = 30.f * s;
-		const float cx = io.DisplaySize.x * 0.5f, top = 28.f * s, mid = top + h * 0.5f;
+		const float cx = io.DisplaySize.x * 0.5f, top = 44.f * s, mid = top + h * 0.5f;
 		const float left = cx - w * 0.5f, right = cx + w * 0.5f;
 		const float span = 180.f; // degrees visible across the bar
 
@@ -74,6 +154,7 @@ namespace
 				else
 					dl->AddLine({ x, mid - 4.f * s }, { x, mid + 4.f * s }, col(200, 190, 170, a * 0.7f), 1.5f * s);
 			}
+			draw_markers(dl, cx, w, span, top, h, s, heading, font, small * 1.15f);
 			// Centre notch.
 			dl->AddTriangleFilled({ cx - 5.f * s, top + h + 6.f * s }, { cx + 5.f * s, top + h + 6.f * s }, { cx, top + h }, col(235, 225, 200, 0.9f));
 		}
@@ -117,6 +198,7 @@ namespace
 			std::wstring p(path);
 			p = p.substr(0, p.find_last_of(L"\\/") + 1) + L"FirekeeperCompass.log";
 			probe::start(p);
+			load_markers(p.substr(0, p.size() - 4) + L"-markers.tsv");
 			g_started = true;
 		}
 		if (g_show_bar)
@@ -127,6 +209,8 @@ namespace
 	{
 		ImGui::Checkbox("Show compass bar", &g_show_bar);
 		ImGui::Checkbox("Show test info under the bar", &g_show_debug);
+		ImGui::Checkbox("Show bonfire markers", &g_show_markers);
+		ImGui::SliderFloat("Marker range (m)", &g_max_distance, 50.f, 2000.f, "%.0f", 0);
 		if (ImGui::Button("Mark now (same as F8 or L3+R3)"))
 			probe::request_mark();
 		ImGui::Separator();

@@ -30,4 +30,7 @@ namespace probe
 	// Heading in degrees (0 = +Z, 90 = +X) from a camera matrix for a variant; false if unreadable.
 	bool heading_from(uintptr_t matrix, int variant, float &deg);
 	std::vector<std::string> debug_lines();
+	void note(const char *text);
+	// Player position read now (FieldArea+0x110); false until the game has one.
+	bool live_position(Vec3 &p);
 }
