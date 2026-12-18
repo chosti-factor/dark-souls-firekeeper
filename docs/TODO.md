@@ -39,22 +39,17 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 1c | Fewer, larger markers (5 nearest within 120 m, grow to 2x within 10 m). Not tested on its own; folded into 2a. |
 | 2a | Mostly worked: real names, pin list, pinning, objectives list. Steps 5 (pins kept after restart) and 6 (settings) not tried. Bugs: heading followed the left stick (log: the picker switched to ChrCam+0x140, which follows the character's facing); B that closed the list also rolled; compass showed in menus. |
 | 2b | Log: camera stays on CameraMan+0x30 (10/10 and 8/10 running checks); menu flag learnt after 2 Start presses: MenuMan+0x50 (0 in game, 8 with the menu open; 5 of 5 presses); 3 warps seen (position unreadable for ~0.5 s, then 0,0,0 for a moment, then a new player object); pins kept after a restart (1 pinned at start). Settings not changed (no [FirekeeperCompass] in ReShade.ini). On-screen results not reported yet. |
-| 2c | Menu flag used directly (MenuMan+0x50 != 0), no learning wait; position 0,0,0 counts as loading. Not yet tested. |
+| 2c | User: hidden at the title, in the Start menu and mostly during loads, "except partially during loading screens with the bonfire in the corner. it would appear prematurely"; B no longer rolls ("its fine"). |
+| 2d | After a load the compass waits until you move or turn the camera (or 60 s); loading-flag candidates logged. Not yet tested. |
 
-## Test build 2b: what to try, what the log should say
+## Test build 2d: what to try, what the log should say
 
 | Try | Expect on screen | Expect in the log |
 |---|---|---|
-| Title screen, then load a character | No compass at the title; it appears about 1.5 s after the character is in | `Player object found`, then `Menu learning: watching N fields` |
-| Turn the camera with the right stick, then walk around with the left stick | Letters follow the camera only, not where your character faces | `Camera: CameraMan+0x30 (forward = row 2, ...)`; never a ChrCam line |
-| Open the pin list (Back), close it with B | No roll when B closes it | (nothing) |
-| Open and close the game menu (Start) 3-4 times, in normal play | After 2 openings the compass hides while the menu is open | `Start/Esc press N: ...` per press, then `Menu flag chosen: <class>+0x...` |
-| Go through a loading screen (warp or door) | Compass gone during the load, back after | `Position NOT readable` / `readable again`, or `Player object changed`; `in-game values re-read after a load` |
-| From 2a: restart the game | Pins are still there | `Loaded 46 markers, N pinned ...` |
-| From 2a: settings (Home -> Add-ons) | Kind switches, range, count, "Hide while a game menu is open"; kept after a restart | (nothing) |
-
-If the compass stays hidden in normal play, untick "Hide while a game menu is open" and send the log:
-the learnt flag is then wrong.
+| Warp from a bonfire, wait on the loading screen (bonfire in the corner) without touching anything | No compass until the screen is gone and you move or turn the camera | `Load began (...)`, later `Load ended: you moved / the camera turned, N s after it began` |
+| Same, after the load | Compass back as soon as you move | `Loading-flag candidates ...: N; MenuMan+0x...` (for the next build) |
+| Open the Start menu, a bonfire menu, a shop, talk to an NPC | Compass hidden in the Start menu; the others are logged | `Menu state (MenuMan+0x50): 0 -> X` per screen |
+| Settings (Home -> Add-ons), still untried | Kind switches, range, count; kept after a restart | `[FirekeeperCompass]` appears in ReShade.ini |
 
 ## Next
 

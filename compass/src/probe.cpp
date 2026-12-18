@@ -283,6 +283,63 @@ namespace
 	uint32_t g_menu_state = 0;
 	bool menu_open_now() { return g_menu_state != 0; }
 
+	// ---------- loading screens ----------
+	// The game makes the player and the position ready before the loading screen ends (test 2c: the
+	// compass showed over the end of it). So after a load the compass waits until the player moves
+	// or turns the camera (or 60 s). Meanwhile, fields that changed when the load began and changed back
+	// before that moment are logged: one of them is likely the game's own "loading" flag.
+	std::atomic<bool> g_after_load{ false };
+	double g_load_start_at = 0;
+	struct LoadField { std::vector<uint32_t> pre; std::vector<double> back_at; std::vector<bool> moved; };
+	LoadField g_load_fields[4];
+
+	void load_fields_begin()
+	{
+		for (int wi = 0; wi < 4; ++wi)
+		{
+			LoadField &lf = g_load_fields[wi];
+			lf.pre = g_watch[wi].prev;
+			lf.moved.assign(lf.pre.size(), false);
+			lf.back_at.assign(lf.pre.size(), -1);
+		}
+	}
+
+	void load_fields_sample()
+	{
+		if (!g_after_load) return;
+		for (int wi = 0; wi < 4; ++wi)
+		{
+			LoadField &lf = g_load_fields[wi];
+			const std::vector<uint32_t> &cur = g_watch[wi].prev;
+			if (lf.pre.size() != cur.size()) continue;
+			for (size_t i = 0; i < cur.size(); ++i)
+			{
+				if (cur[i] != lf.pre[i]) { lf.moved[i] = true; lf.back_at[i] = -1; }
+				else if (lf.moved[i] && lf.back_at[i] < 0) lf.back_at[i] = now_s();
+			}
+		}
+	}
+
+	void load_fields_end(double end_at)
+	{
+		std::string out; int n = 0;
+		for (int wi = 0; wi < 4; ++wi)
+		{
+			const LoadField &lf = g_load_fields[wi];
+			for (size_t i = 0; i < lf.back_at.size(); ++i)
+				if (lf.back_at[i] > 0 && g_watch[wi].changes.size() > i && g_watch[wi].changes[i] < 60)
+				{
+					++n;
+					if (out.size() < 1400)
+					{
+						char b[112]; std::snprintf(b, sizeof(b), " %s+0x%zX back %.1f s before (%d changes)", g_watch[wi].cls, i * 4, end_at - lf.back_at[i], g_watch[wi].changes[i]);
+						out += b;
+					}
+				}
+		}
+		log("Loading-flag candidates (changed when the load began, back before you moved): %d;%s", n, out.c_str());
+	}
+
 	void read_menu_state()
 	{
 		Watched &w = g_watch[0]; // MenuMan
@@ -345,6 +402,15 @@ namespace
 	}
 
 	Vec3 g_prev_pos; bool g_have_prev = false; double g_loaded_at = -100;
+	Vec3 g_load_ref; bool g_load_ref_set = false; float g_load_cam[9] = {}; double g_load_ref_at = 0;
+
+	void begin_load(const char *why)
+	{
+		if (g_after_load) return;
+		g_after_load = true; g_load_ref_set = false; g_load_start_at = now_s();
+		load_fields_begin();
+		log("Load began (%s): compass hidden until you move or turn the camera", why);
+	}
 	double g_next_status_log = 0;
 
 	void sample()
@@ -360,6 +426,7 @@ namespace
 				g_rest_at = now_s() + 3; g_rest_pending = true; // menus are closed right after a load
 				g_player = player;
 				g_have_prev = false;
+				begin_load("new player object");
 				uintptr_t cm = 0;
 				if (g_slot_cameraman && mem::read(g_slot_cameraman, cm) && cm) { g_cameraman = cm; scan_cameras(); }
 			}
@@ -369,7 +436,10 @@ namespace
 		const bool have_pos = read_position(pos);
 		static bool had_pos = false;
 		if (have_pos != had_pos) log("Position %s", have_pos ? "readable again" : "NOT readable (loading screen or title?)");
+		if (had_pos && !have_pos) begin_load("position unreadable");
 		had_pos = have_pos;
+		const bool origin = std::fabs(pos.x) + std::fabs(pos.y) + std::fabs(pos.z) < 0.01f; // reads 0,0,0 during loads
+		if (have_pos && origin) begin_load("position 0,0,0");
 
 		// Camera candidates: count turns; while running, score each forward-axis variant.
 		bool running = false; float move_yaw = 0;
@@ -410,6 +480,24 @@ namespace
 		g_best_cam = best; g_variant = best_v; g_confirmed = confirmed;
 		if (best < 0 && g_cameraman) scan_cameras();
 
+		if (g_after_load && have_pos && !origin && now_s() - g_loaded_at > 1.0 && !g_cam.empty())
+		{
+			const float *cam = g_cam[0].last;
+			if (!g_load_ref_set) { g_load_ref = pos; std::copy(cam, cam + 9, g_load_cam); g_load_ref_at = now_s(); g_load_ref_set = true; }
+			else
+			{
+				const float dx = pos.x - g_load_ref.x, dz = pos.z - g_load_ref.z;
+				float turn = 0; for (int k = 0; k < 9; ++k) turn += std::fabs(cam[k] - g_load_cam[k]);
+				const char *why = dx * dx + dz * dz > 0.25f ? "you moved" : turn > 0.05f ? "the camera turned" : now_s() - g_load_ref_at > 60 ? "60 s passed" : nullptr;
+				if (why)
+				{
+					g_after_load = false;
+					log("Load ended: %s, %.1f s after it began; compass shown", why, now_s() - g_load_start_at);
+					load_fields_end(now_s());
+				}
+			}
+		}
+
 		if (now_s() >= g_next_status_log && have_pos)
 		{
 			float h = 0; const bool hh = best >= 0 && probe::heading_from(g_cam[best].addr, best_v, h);
@@ -425,8 +513,7 @@ namespace
 		g_view.camera_variant = best_v;
 		g_view.variant_confirmed = confirmed;
 		g_view.have_heading = best >= 0;
-		const bool origin = std::fabs(pos.x) + std::fabs(pos.y) + std::fabs(pos.z) < 0.01f; // reads 0,0,0 during loads
-		g_view.in_game = g_player && have_pos && !origin && now_s() - g_loaded_at > 1.5;
+		g_view.in_game = g_player && have_pos && !origin && !g_after_load;
 		g_view.menu_open = menu_open_now();
 		g_view.status = !g_player ? "waiting for a loaded character" : !have_pos ? "position not found" :
 			best < 0 ? "turn the camera: finding it" : !confirmed ? "run forward in a few directions: learning which way is forward" : "ready";
@@ -453,7 +540,7 @@ namespace
 
 	void run()
 	{
-		log("Firekeeper Compass test build 2c started");
+		log("Firekeeper Compass test build 2d started");
 		if (!g_mod.init()) { log("Could not read the game exe's sections; stopping"); return; }
 		log("Game exe at %llX, image size %llX", g_mod.base, g_mod.image.hi - g_mod.image.lo);
 		HMODULE xi = LoadLibraryW(L"xinput1_4.dll");
@@ -481,7 +568,7 @@ namespace
 			const bool start = ((xget && (xs.buttons & 0x0010)) || (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) && !input::menu_open();
 			if (start && !start_was) g_start_edge = true;
 			start_was = start;
-			if (ready && g_player && t >= next_watch) { watch_sample(g_start_edge.exchange(false)); read_menu_state(); next_watch = t + 0.1; }
+			if (ready && g_player && t >= next_watch) { watch_sample(g_start_edge.exchange(false)); read_menu_state(); load_fields_sample(); next_watch = t + 0.1; }
 			if ((f8 && !f8_was) || (pad && !pad_was) || g_mark_requested.exchange(false))
 				if (ready) log_mark();
 			f8_was = f8; pad_was = pad;
