@@ -42,7 +42,10 @@ def decompress(data: bytes):
     level = data[0x30]
     dca = data.index(b"DCA\0", 0x2C)
     header_len = struct.unpack_from(">I", data, dca + 4)[0]
-    payload = zlib.decompress(data[dca + header_len:])
+    # Lenient: some mods ship streams without the zlib end checksum (MTD Update, DSR 4K UE Patch 1's
+    # item.msgbnd). The data still decodes in full; the header's size is the check that counts.
+    d = zlib.decompressobj()
+    payload = d.decompress(data[dca + header_len:]) + d.flush()
     if len(payload) != usize:
         raise ValueError(f"DCX size mismatch: header says {usize}, got {len(payload)}")
     return payload, DcxInfo(kind, level or 9)

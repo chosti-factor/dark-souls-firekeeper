@@ -23,6 +23,20 @@ class Part:
     model: str
     position: tuple[float, float, float]
     rotation: tuple[float, float, float]
+    entity_id: int = -1
+    # The first 12 ints of the type data. Enemies (type 2): [2] think param, [3] NpcParam id,
+    # [4] talk id (0 = can't be spoken to), [6] chara init, [7] collision part index.
+    # Collisions (type 5): the place-name id (area banner) is the 19th short, see place_name().
+    type_ints: tuple = ()
+    type_raw: bytes = b""
+
+    def place_name(self) -> int:
+        """Collision parts only: the area-name text id (Place_name FMG), 0 if none. Negative values in
+        the file seem to mean the same area without its banner; their absolute value is returned."""
+        if self.type != 5 or len(self.type_raw) < 38:
+            return 0
+        value = struct.unpack_from("<h", self.type_raw, 36)[0]
+        return 0 if value == -1 else abs(value)
 
 
 def _cstr(data: bytes, offset: int) -> str:
@@ -42,6 +56,11 @@ def read_sections(data: bytes) -> dict[str, list[int]]:
             return sections
 
 
+def _type_data(data: bytes, at: int) -> tuple[tuple, bytes]:
+    raw = data[at:at + 0x30].ljust(0x30, b"\0")  # the last part can end before 0x30 bytes
+    return struct.unpack_from("<12i", raw), raw
+
+
 def read_parts(path: str | Path) -> list[Part]:
     data = Path(path).read_bytes()
     sections = read_sections(data)
@@ -50,8 +69,11 @@ def read_parts(path: str | Path) -> list[Part]:
     for o in sections["PARTS_PARAM_ST"]:
         name_offset, part_type, _, model_index = struct.unpack_from("<iiii", data, o)
         model = models[model_index] if 0 <= model_index < len(models) else ""
+        base, type_data = struct.unpack_from("<ii", data, o + 0x58)
         parts.append(Part(_cstr(data, o + name_offset), part_type, model,
-                          struct.unpack_from("<3f", data, o + 0x14), struct.unpack_from("<3f", data, o + 0x20)))
+                          struct.unpack_from("<3f", data, o + 0x14), struct.unpack_from("<3f", data, o + 0x20),
+                          struct.unpack_from("<i", data, o + base)[0],
+                          *_type_data(data, o + type_data)))
     return parts
 
 
@@ -60,7 +82,8 @@ class MsbEvent:
     name: str
     type: int
     entity_id: int
-    type_data: tuple[int, int, int, int]
+    type_data: tuple
+    # Treasure events (type 4): type_data[1] = part index of the corpse/chest, [2..6] item lot ids.
 
 
 def read_points(path: str | Path) -> dict[int, tuple[float, float, float]]:
@@ -83,5 +106,5 @@ def read_events(path: str | Path) -> list[MsbEvent]:
         name_offset, _, event_type, _, base, type_data = struct.unpack_from("<6i", data, o)
         entity = struct.unpack_from("<i", data, o + base + 8)[0]
         events.append(MsbEvent(_cstr(data, o + name_offset), event_type, entity,
-                               struct.unpack_from("<4i", data, o + type_data)))
+                               struct.unpack_from("<8i", data[o + type_data:o + type_data + 32].ljust(32, b"\0"))))
     return events

@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -37,7 +38,7 @@ namespace
 	// The pin list's pages, in order. Quest Objectives (route steps from walkthroughs, in our own words)
 	// is first, so the list opens on it the first time in a session; after that it reopens on the last page.
 	Kind g_kinds[] = { { "quest", "Quest Objectives", true }, { "bonfire", "Bonfires", true }, { "boss", "Bosses / fog gates", true }, { "npc", "NPCs and merchants", true },
-		{ "entrance", "Area entrances", true }, { "item", "Items", true } };
+		{ "entrance", "Area entrances (approximate)", true }, { "item", "Items", true } };
 	Kind *kind_of(const std::string &id) { for (Kind &k : g_kinds) if (id == k.id) return &k; return nullptr; }
 
 	struct Marker { std::string kind, name, map; Vec3 pos; bool pinned = false; };
@@ -132,6 +133,63 @@ namespace
 		shape(size * 0.5f, size * 0.25f, inner);
 	}
 
+	// One icon per marker kind. Fog gates are "boss" markers whose name starts with "Fog gate".
+	// main = the kind's colour (gold when pinned), grey for far markers.
+	void icon(ImDrawList *dl, const Marker &m, float x, float y, float sz, float a, bool pinned, bool grey)
+	{
+		const ImU32 outline = col(0, 0, 0, a * 0.6f);
+		auto pick = [&](int r, int g, int b) { return grey ? col(150, 150, 150, a * 0.5f) : pinned ? col(255, 210, 80, a) : col(r, g, b, a); };
+		const std::string &k = m.kind;
+		if (k == "bonfire")
+			flame(dl, x, y - 1.f, sz, pick(255, 140, 30), grey ? col(210, 210, 210, a * 0.5f) : col(255, 240, 180, a), outline);
+		else if (k == "boss" && m.name.rfind("Fog gate", 0) == 0)
+		{
+			// a doorway filled with white mist
+			const ImU32 c = pick(225, 230, 240);
+			dl->AddRectFilled({ x - sz * 0.95f, y - sz * 0.6f }, { x + sz * 0.95f, y + sz * 1.1f }, outline, sz * 0.9f, ImDrawFlags_RoundCornersTop);
+			dl->AddRectFilled({ x - sz * 0.8f, y - sz * 0.45f }, { x + sz * 0.8f, y + sz * 1.0f }, c, sz * 0.8f, ImDrawFlags_RoundCornersTop);
+			dl->AddRectFilled({ x - sz * 0.45f, y - sz * 0.1f }, { x + sz * 0.45f, y + sz * 1.0f }, col(255, 255, 255, a * 0.85f), sz * 0.45f, ImDrawFlags_RoundCornersTop);
+		}
+		else if (k == "boss")
+		{
+			// a horned skull: round head, two horns, dark eyes
+			const ImU32 c = pick(220, 60, 50);
+			dl->AddTriangleFilled({ x - sz * 0.9f, y - sz * 0.2f }, { x - sz * 0.4f, y - sz * 0.6f }, { x - sz * 1.2f, y - sz * 1.4f }, c);
+			dl->AddTriangleFilled({ x + sz * 0.9f, y - sz * 0.2f }, { x + sz * 0.4f, y - sz * 0.6f }, { x + sz * 1.2f, y - sz * 1.4f }, c);
+			dl->AddCircleFilled({ x, y }, sz * 0.95f + 1.5f, outline);
+			dl->AddCircleFilled({ x, y }, sz * 0.95f, c);
+			dl->AddCircleFilled({ x - sz * 0.35f, y - sz * 0.05f }, sz * 0.22f, col(20, 10, 10, a));
+			dl->AddCircleFilled({ x + sz * 0.35f, y - sz * 0.05f }, sz * 0.22f, col(20, 10, 10, a));
+		}
+		else if (k == "npc")
+		{
+			// a person: head and shoulders
+			const ImU32 c = pick(110, 170, 255);
+			dl->AddCircleFilled({ x, y - sz * 0.45f }, sz * 0.5f + 1.5f, outline);
+			dl->AddCircleFilled({ x, y - sz * 0.45f }, sz * 0.5f, c);
+			dl->AddRectFilled({ x - sz * 0.95f, y + sz * 0.15f }, { x + sz * 0.95f, y + sz * 1.0f }, outline, sz * 0.6f, ImDrawFlags_RoundCornersTop);
+			dl->AddRectFilled({ x - sz * 0.8f, y + sz * 0.25f }, { x + sz * 0.8f, y + sz * 0.95f }, c, sz * 0.5f, ImDrawFlags_RoundCornersTop);
+		}
+		else if (k == "item")
+		{
+			// a glowing pickup, like the game's item sparkle
+			const ImU32 c = pick(255, 245, 200);
+			dl->AddCircleFilled({ x, y }, sz * 0.95f, grey ? col(150, 150, 150, a * 0.2f) : col(255, 240, 170, a * 0.25f));
+			dl->AddCircleFilled({ x, y }, sz * 0.5f + 1.5f, outline);
+			dl->AddCircleFilled({ x, y }, sz * 0.5f, c);
+		}
+		else if (k == "entrance")
+		{
+			// an arrow into a doorway
+			const ImU32 c = pick(120, 210, 120);
+			dl->AddRect({ x - sz * 0.8f, y - sz * 0.9f }, { x + sz * 0.8f, y + sz * 0.9f }, outline, 0, 0, 4.f);
+			dl->AddRect({ x - sz * 0.8f, y - sz * 0.9f }, { x + sz * 0.8f, y + sz * 0.9f }, c, 0, 0, 2.f);
+			dl->AddTriangleFilled({ x - sz * 0.35f, y - sz * 0.5f }, { x - sz * 0.35f, y + sz * 0.5f }, { x + sz * 0.45f, y }, c);
+		}
+		else // quest objectives and anything new
+			dl->AddCircleFilled({ x, y }, sz * 0.7f, pick(255, 210, 80));
+	}
+
 	// ---------- compass ----------
 
 	struct Shown { int i; float r, dist, dy; bool in_view; };
@@ -198,9 +256,10 @@ namespace
 				shown.push_back({ i, r, dist, dy, in_view });
 			}
 			std::sort(shown.begin(), shown.end(), [](const Shown &a, const Shown &b) { return a.dist < b.dist; });
-			std::vector<Shown> kept; int in_range = 0;
+			// "Most markers shown" counts per kind, so many items can't crowd out the bonfires.
+			std::vector<Shown> kept; std::map<std::string, int> in_range;
 			for (const Shown &m : shown)
-				if (g_markers[m.i].pinned || m.dist > g_max_distance || in_range++ < g_max_markers) kept.push_back(m);
+				if (g_markers[m.i].pinned || m.dist > g_max_distance || in_range[g_markers[m.i].kind]++ < g_max_markers) kept.push_back(m);
 			shown.swap(kept);
 
 			int focus = -1; float focus_r = 6.f;
@@ -219,9 +278,7 @@ namespace
 				const float range = std::max(g_max_distance, 1.f);
 				const float grow = grey ? 0.6f : 1.f + std::clamp((range - m.dist) / std::max(1.f, range - 10.f), 0.f, 1.f);
 				const float sz = 7.f * grow * (k == focus ? 1.15f : 1.f) * (pinned ? 1.1f : 1.f) * s;
-				const ImU32 outer = grey ? col(150, 150, 150, a * 0.5f) : pinned ? col(255, 210, 80, a) : col(255, 140, 30, a);
-				const ImU32 inner = grey ? col(210, 210, 210, a * 0.5f) : col(255, 240, 180, a);
-				flame(dl, x, mid - 1.f * s, sz, outer, inner, col(0, 0, 0, a * 0.6f));
+				icon(dl, g_markers[m.i], x, mid, sz, a, pinned, grey);
 				if (pinned) dl->AddCircle({ x, mid }, sz * 2.f, col(255, 210, 80, a * 0.8f), 0, 1.5f * s);
 				if (!m.in_view) // behind you: a pointer at the bar's end, the way to turn
 				{
@@ -275,7 +332,7 @@ namespace
 		for (int i : g_pin_order)
 		{
 			const Marker &m = g_markers[i];
-			flame(dl, x0 + 7.f * s, y + fs * 0.55f, 4.5f * s, col(255, 210, 80, 1), col(255, 240, 180, 1), col(0, 0, 0, 0.6f));
+			icon(dl, m, x0 + 7.f * s, y + fs * 0.55f, 5.f * s, 1.f, false, false);
 			text(dl, fs, x0 + 20.f * s, y, col(240, 232, 215, 0.95f), m.name.c_str());
 			if (hp)
 			{
@@ -389,8 +446,9 @@ namespace
 		{
 			const Marker &m = g_markers[items[k]];
 			if (k == g_menu_sel) dl->AddRectFilled({ x0 + 8.f * s, y - 3.f * s }, { x0 + width - 8.f * s, y + row - 5.f * s }, col(200, 160, 90, 0.28f), 3.f * s, 0);
-			if (m.pinned) flame(dl, x0 + 24.f * s, y + fs * 0.55f, 5.f * s, col(255, 210, 80, 1), col(255, 240, 180, 1), col(0, 0, 0, 0.6f));
+			icon(dl, m, x0 + 24.f * s, y + fs * 0.55f, 5.f * s, m.pinned ? 1.f : 0.55f, m.pinned, false);
 			text(dl, fs, x0 + 40.f * s, y, m.pinned ? col(255, 225, 140, 1) : col(230, 222, 205, 0.95f), m.name.c_str());
+			if (m.pinned) { const ImVec2 ts = text_size(fs, m.name.c_str()); text(dl, fs * 0.8f, x0 + 46.f * s + ts.x, y + fs * 0.1f, col(255, 210, 80, 0.9f), "pinned"); }
 			if (hp)
 			{
 				const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
@@ -466,7 +524,7 @@ namespace
 		ImGui::TextUnformatted("Marker kinds on the compass (pinned ones always show):");
 		for (Kind &k : g_kinds) changed |= ImGui::Checkbox(k.label, &k.shown);
 		changed |= ImGui::SliderFloat("Marker range (m)", &g_max_distance, 30.f, 1000.f, "%.0f", 0);
-		changed |= ImGui::SliderInt("Most markers shown", &g_max_markers, 1, 15, "%d", 0);
+		changed |= ImGui::SliderInt("Most markers shown (per kind)", &g_max_markers, 1, 15, "%d", 0);
 		changed |= ImGui::Checkbox("Show farther markers as small grey icons", &g_show_far_grey);
 		changed |= ImGui::Checkbox("Hide while a game menu is open", &g_hide_in_menus);
 		changed |= ImGui::Checkbox("Show test info under the bar", &g_show_debug);

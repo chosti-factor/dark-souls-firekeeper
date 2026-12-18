@@ -93,14 +93,197 @@ def bonfires(game: Path) -> list[tuple[str, str, str, tuple[float, float, float]
     return out
 
 
+# ---------- other marker kinds (build 3) ----------
+
+ITEM_CATEGORIES = {0x00000000: "Weapon_name", 0x10000000: "Armor_name", 0x20000000: "Accessory_name",
+                   0x40000000: "Item_name"}  # ItemLotParam lotItemCategory -> item.msgbnd FMG
+FOG_ANIMATION = 7410            # the player's walk-through-fog animation (ForceAnimation 2003[18])
+BOSS_BAR = (2003, 11)           # DisplayBossHealthBar(state, entity, slot, NPC_name id)
+
+
+class GameData:
+    """Everything the marker kinds need, read once: map parts/events per map, texts, params."""
+
+    def __init__(self, game: Path):
+        from .formats import bnd3, fmg, param, paramdef
+        from . import refdata
+        self.game = game
+        self.maps: dict[str, tuple[list, list]] = {}
+        for path in sorted((game / "map" / "MapStudio").glob("m1*_00_00.msb")):
+            from .formats import msb
+            self.maps[path.name[:6]] = (msb.read_parts(path), msb.read_events(path))
+        self.fmg: dict[str, dict[int, str]] = {}
+        for f in bnd3.BND3.read(_read_dcx(game / "msg" / "ENGLISH" / "item.msgbnd.dcx")).files:
+            key = f.name.split("\\")[-1].rstrip("_.fmg").rstrip("_")
+            self.fmg.setdefault(key, {}).update(fmg.read(f.data))
+        dex = paramdef.Paramdex(refdata.paramdex_dir("DS1R"))
+        self.params: dict[str, tuple] = {}
+        for f in bnd3.BND3.read(_read_dcx(game / "param" / "GameParam" / "GameParam.parambnd.dcx")).files:
+            name = f.name.split("\\")[-1].split(".")[0]
+            if name in ("NpcParam", "ItemLotParam"):
+                p = param.Param.read(f.data)
+                self.params[name] = (p, dex.get(p.param_type, p.row_size) if dex.available else None)
+
+    def text(self, fmg_name: str, text_id: int) -> str:
+        return (self.fmg.get(fmg_name, {}).get(text_id) or "").strip()
+
+    def entity_parts(self):
+        """entity id -> (map, part) over all maps."""
+        out = {}
+        for map_id, (parts, _) in self.maps.items():
+            for p in parts:
+                if p.entity_id > 0:
+                    out.setdefault(p.entity_id, (map_id, p))
+        return out
+
+
+def _emevd(game: Path, map_id: str):
+    from .formats import emevd
+    path = game / "event" / f"{map_id}_00_00.emevd.dcx"
+    return emevd.EMEVD.read(_read_dcx(path)) if path.exists() else None
+
+
+def _ints(args: bytes) -> tuple:
+    return struct.unpack_from(f"<{len(args) // 4}i", bytes(args))
+
+
+def bosses(data: GameData) -> list:
+    """Every boss health bar the map scripts can show, placed on that boss's map part."""
+    parts = data.entity_parts()
+    out, seen = [], set()
+    for map_id in data.maps:
+        e = _emevd(data.game, map_id)
+        for ev in (e.events if e else []):
+            for ins in ev.instructions:
+                if (ins.bank, ins.id) != BOSS_BAR or len(ins.args) < 12:
+                    continue
+                _, entity, _, name_id = struct.unpack_from("<iihh", bytes(ins.args))
+                name = data.text("NPC_name", name_id)
+                if entity in parts and name and (name, entity) not in seen:
+                    seen.add((name, entity))
+                    m, p = parts[entity]
+                    if not any(o[1] == name and math.dist(o[3], p.position) < 50 for o in out):
+                        out.append(("boss", name, m, p.position))
+    return out
+
+
+def fog_gates(data: GameData, boss_markers: list) -> list:
+    """Fog walls: object parts used by events that play the walk-through-fog animation. Their
+    entities are either written in the event or passed to it by InitializeEvent."""
+    out, seen = [], set()
+    for map_id, (parts, _) in data.maps.items():
+        e = _emevd(data.game, map_id)
+        if not e:
+            continue
+        objects = {p.entity_id: p for p in parts if p.type == 1 and p.entity_id > 0}
+        fog_events = {ev.id for ev in e.events for ins in ev.instructions
+                      if (ins.bank, ins.id) == (2003, 18) and FOG_ANIMATION in _ints(ins.args)}
+        candidates = set()
+        for ev in e.events:
+            for ins in ev.instructions:
+                a = _ints(ins.args)
+                if ev.id in fog_events:
+                    candidates.update(a)
+                if (ins.bank, ins.id) == (2000, 0) and len(a) > 2 and a[1] in fog_events:
+                    candidates.update(a[2:])
+        for entity in sorted(candidates & objects.keys()):
+            p = objects[entity]
+            if any(math.dist(p.position, q) < 3 for q in seen):
+                continue  # the two sides of one gate
+            seen.add(p.position)
+            near = min(boss_markers, key=lambda b: math.dist(b[3], p.position), default=None)
+            where = near[1] if near and math.dist(near[3], p.position) < 60 else MAP_NAMES.get(map_id, map_id)
+            out.append(("boss", f"Fog gate ({where})", map_id, p.position))
+    return out
+
+
+def npcs(data: GameData) -> list:
+    """Characters you can speak to: enemy parts with a talk script, named by their NpcParam row."""
+    p, _ = data.params.get("NpcParam", (None, None))
+    names = {r.id: (r.name or "").strip() for r in p.rows} if p else {}
+    out = []
+    for map_id, (parts, _) in data.maps.items():
+        for part in parts:
+            if part.type != 2 or len(part.type_ints) < 5 or part.type_ints[4] <= 0:
+                continue
+            name = names.get(part.type_ints[3], "")
+            if not name or name.lower() in ("bonfire", "dummy") or name.startswith("["):
+                continue
+            if any(o[1] == name and math.dist(o[3], part.position) < 5 for o in out):
+                continue
+            out.append(("npc", name, map_id, part.position))
+    return out
+
+
+def items(data: GameData) -> list:
+    """Item pickups: treasure events (type 4) on a corpse or chest part, named from their item lots."""
+    lots, dfn = data.params.get("ItemLotParam", (None, None))
+    if not lots or not dfn:
+        return []
+    out = []
+    for map_id, (parts, events) in data.maps.items():
+        for ev in events:
+            if ev.type != 4 or not (0 <= ev.type_data[1] < len(parts)):
+                continue
+            names = []
+            for lot_id in ev.type_data[2:7]:
+                row = lots.find(lot_id) if lot_id > 0 else None
+                if not row:
+                    continue
+                v = dfn.decode(row.data)
+                for k in range(1, 9):
+                    item, cat = v.get(f"lotItemId{k:02d}", 0), v.get(f"lotItemCategory{k:02d}", 0)
+                    name = data.text(ITEM_CATEGORIES.get(cat & 0xF0000000, ""), item) if item > 0 else ""
+                    if name and name not in names:
+                        names.append(name)
+            if names:
+                out.append(("item", ", ".join(names[:3]), map_id, parts[ev.type_data[1]].position))
+    return out
+
+
+def entrances(data: GameData) -> list:
+    """Area entrances, APPROXIMATE: collision parts carry the area-name id but their shapes are in
+    separate Havok files, so each area is located by the enemies and spawn points standing on its
+    collisions. For each pair of neighbouring areas, the entrance is put on the spot inside the area
+    that is closest to the other area (within 40 m)."""
+    spots: dict[int, list] = {}
+    for map_id, (parts, _) in data.maps.items():
+        for part in parts:
+            if part.type in (2, 4, 10) and len(part.type_ints) > 7 and 0 <= part.type_ints[7] < len(parts):
+                place = parts[part.type_ints[7]].place_name()
+                if place:
+                    spots.setdefault(place, []).append((map_id, part.position))
+    out = []
+    names = {k: data.text("Place_name", k) for k in spots}
+    for a, pa in spots.items():
+        for b, pb in spots.items():
+            if a == b or not names[a] or not names[b] or names[a] == names[b]:
+                continue
+            best = min(((math.dist(x[1], y[1]), y) for x in pa for y in pb), default=None, key=lambda t: t[0])
+            if best and best[0] < 40:
+                map_id, pos = best[1]
+                if not any(o[1].startswith(names[b] + " ") and math.dist(o[3], pos) < 15 for o in out):
+                    out.append(("entrance", f"{names[b]} (from {names[a]})", map_id, pos))
+    return out
+
+
+def all_markers(game: Path) -> list:
+    data = GameData(game)
+    boss = bosses(data)
+    return bonfires(game) + boss + fog_gates(data, boss) + npcs(data) + items(data) + entrances(data)
+
+
 def write_markers(game: Path, target: Path) -> int:
-    markers = bonfires(game)
+    markers = all_markers(game)
     lines = [f"{kind}\t{name}\t{map_id}\t{x:.2f}\t{y:.2f}\t{z:.2f}" for kind, name, map_id, (x, y, z) in markers]
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return len(markers)
 
 
 if __name__ == "__main__":
+    import collections
     game_dir = Path(sys.argv[1])
-    count = write_markers(game_dir, game_dir / "FirekeeperCompass-markers.tsv")
-    print(f"Wrote {count} markers")
+    out = game_dir / "FirekeeperCompass-markers.tsv"
+    count = write_markers(game_dir, out)
+    kinds = collections.Counter(line.split("\t")[0] for line in out.read_text(encoding="utf-8").splitlines())
+    print(f"Wrote {count} markers: " + ", ".join(f"{k} {n}" for k, n in kinds.items()))

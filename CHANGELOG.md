@@ -8,6 +8,8 @@
 - Closing the pin list with B no longer makes your character roll.
 - Holding up or down in the pin list keeps scrolling.
 - The pin list opens on a "Quest Objectives" page (route steps to follow; filled in a later build).
+- **More markers**: bosses (red horned skull), fog gates (misty doorway), NPCs and merchants (blue figure), item pickups (glowing dot) and area entrances (green doorway, approximate), each with its own on/off switch and its own page in the pin list. "Most markers shown" now counts per kind.
+- Firekeeper reads files whose compressed data lacks the final checksum (some texture and text mods ship them).
 - Firekeeper reads map layout (`.msb`) and text (`.fmg`) files, and writes the compass's marker list: `python -m firekeeper.compass "<game folder>"`.
 
 ## 0.1.0 (2026-12-16)

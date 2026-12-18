@@ -45,23 +45,25 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 2b | Log: camera stays on CameraMan+0x30 (10/10 and 8/10 running checks); menu flag learnt after 2 Start presses: MenuMan+0x50 (0 in game, 8 with the menu open; 5 of 5 presses); 3 warps seen (position unreadable for ~0.5 s, then 0,0,0 for a moment, then a new player object); pins kept after a restart (1 pinned at start). Settings not changed (no [FirekeeperCompass] in ReShade.ini). On-screen results not reported yet. |
 | 2c | User: hidden at the title, in the Start menu and mostly during loads, "except partially during loading screens with the bonfire in the corner. it would appear prematurely"; B no longer rolls ("its fine"). |
 | 2d | After a load the compass waits until you move or turn the camera (or 60 s); loading-flag candidates logged. Also: holding D-pad up/down (or arrow keys) in the pin list scrolls (user: "it would be nice if i hold dpad up down in the objectives menu, that the selection would move"). Not yet tested. |
+| 3 | All marker kinds: 46 bonfires, 28 bosses, 46 fog gates, 70 NPCs and merchants, 420 item pickups, 16 area entrances (approximate). Own icon per kind; "most markers shown" counts per kind. Not yet tested. |
 
-## Test build 2d: what to try, what the log should say
+## Test build 3: what to try, what the log should say
 
 | Try | Expect on screen | Expect in the log |
 |---|---|---|
-| Warp from a bonfire, wait on the loading screen (bonfire in the corner) without touching anything | No compass until the screen is gone and you move or turn the camera | `Load began (...)`, later `Load ended: you moved / the camera turned, N s after it began` |
-| Same, after the load | Compass back as soon as you move | `Loading-flag candidates ...: N; MenuMan+0x...` (for the next build) |
-| Open the Start menu, a bonfire menu, a shop, talk to an NPC | Compass hidden in the Start menu; the others are logged | `Menu state (MenuMan+0x50): 0 -> X` per screen |
-| Open the pin list for the first time | It opens on "Quest Objectives" (empty for now; LB / RB go to Bonfires) | (nothing) |
-| In the pin list, hold D-pad down / up | After a short pause the selection keeps moving, stopping at the ends of the list | (nothing) |
-| Settings (Home -> Add-ons), still untried | Kind switches, range, count; kept after a restart | `[FirekeeperCompass]` appears in ReShade.ini |
+| Load a character | Icons per kind: flame (bonfire), red horned skull (boss), white misty doorway (fog gate), blue person (NPC / merchant), glowing dot (item), green door with arrow (area entrance) | `Loaded 626 markers, ...` |
+| Walk past a corpse with an item, an NPC, a fog gate | Each icon sits on the thing; its name shows when you face it | (nothing) |
+| Pick up an item | Its marker STAYS for now (hiding collected items needs the game's pickup flags: next build) | (nothing) |
+| Pin list: LB / RB through the pages | Quest Objectives (empty), Bonfires, Bosses / fog gates, NPCs and merchants, Area entrances, Items; nearest first | `Pinned <name>` |
+| Area entrances | Approximate spots near where one area meets another; tell me which are badly off | (nothing) |
+| Settings: untick Items, or lower "Most markers shown (per kind)" | Items disappear / fewer per kind | (nothing) |
+| From 2d: loading screen | Compass hidden until you move or turn the camera | `Load began`, `Load ended`, `Loading-flag candidates` |
 
 ## Next
 
-1. Bosses / fog gates, NPCs and merchants (map files: enemy parts with boss/NPC models; names from
-   the game's text), items (treasure events + item lots; needs a lenient DCX reader: 4K UE Patch 1's
-   item.msgbnd and MTD Update's files lack the zlib end checksum), area entrances.
+1. Done in build 3 (see the table above). Still to do: hide collected items (ItemLotParam's
+   getItemFlagId, e.g. 51010000, read from the game's event flags in memory) and killed bosses;
+   better area entrances.
 2. Quest Objectives in route order, in our own words, ticked from the game's event flags
    (boss killed, bell rung) where known.
 3. A "Compass" page in Firekeeper that writes the marker file (today: the command line only).
