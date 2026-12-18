@@ -292,6 +292,17 @@ namespace
 	int g_menu_kind = 0, g_menu_sel = 0, g_menu_top = 0;
 	bool g_key_was[256] = {};
 
+	// Holding up/down scrolls: first repeat after 0.35 s, then every 0.07 s.
+	double g_hold_since = -1, g_next_repeat = 0; int g_hold_dir = 0;
+	int held_scroll(bool up_held, bool down_held)
+	{
+		const int dir = up_held && !down_held ? -1 : down_held && !up_held ? 1 : 0;
+		const double t = ImGui::GetTime();
+		if (dir != g_hold_dir) { g_hold_dir = dir; g_hold_since = t; g_next_repeat = t + 0.35; return 0; }
+		if (dir && t >= g_next_repeat) { g_next_repeat = t + 0.07; return dir; }
+		return 0;
+	}
+
 	bool key_pressed(int vk)
 	{
 		const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -339,10 +350,14 @@ namespace
 		const int kinds = int(std::size(g_kinds));
 		if (prev_kind) { g_menu_kind = (g_menu_kind + kinds - 1) % kinds; g_menu_sel = g_menu_top = 0; return; }
 		if (next_kind) { g_menu_kind = (g_menu_kind + 1) % kinds; g_menu_sel = g_menu_top = 0; return; }
+		const uint16_t held = input::held();
+		const int repeat = held_scroll((held & input::kUp) || (GetAsyncKeyState(VK_UP) & 0x8000),
+			(held & input::kDown) || (GetAsyncKeyState(VK_DOWN) & 0x8000));
 		if (count > 0)
 		{
 			if (up) g_menu_sel = (g_menu_sel + count - 1) % count;
 			if (down) g_menu_sel = (g_menu_sel + 1) % count;
+			if (repeat) g_menu_sel = std::clamp(g_menu_sel + repeat, 0, count - 1); // repeats stop at the ends
 			g_menu_sel = std::clamp(g_menu_sel, 0, count - 1);
 			if (pick) toggle_pin(items[g_menu_sel]);
 		}
