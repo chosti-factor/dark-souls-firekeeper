@@ -32,6 +32,9 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   to find). Might be a nice addition." Proposed coordinates, load, stats; the
   user's pick: "character name, equip load, active status effects, area name if it is easy to
   find/extrapolate from what we have)". Test build 4a: character panel under the objectives list.
+  After 4a (user): "don't need position x y z displayed, as it doesn't really give me important info. it's
+  onhly important to the code. but leave it alone for now. testing first." -> drop the Position line after
+  the 4a test.
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
