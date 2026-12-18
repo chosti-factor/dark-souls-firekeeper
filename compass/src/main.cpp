@@ -1,6 +1,7 @@
 // Firekeeper Compass: a compass bar for Dark Souls Remastered, as a ReShade add-on.
-// Test build 1b: the bar turns with the camera and shows bonfires from FirekeeperCompass-markers.tsv
-// (written by Firekeeper from the game's map files: python -m firekeeper.compass "<game folder>").
+// Markers come from FirekeeperCompass-markers.tsv (written by Firekeeper from the game's map files:
+// python -m firekeeper.compass "<game folder>"). Pins are kept in FirekeeperCompass-pins.txt.
+// Controller: Back opens the pin list (the game no longer sees Back). Keyboard: F7.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -14,26 +15,45 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "input.hpp"
 #include "probe.hpp"
 
 extern "C" __declspec(dllexport) const char *NAME = "Firekeeper Compass";
-extern "C" __declspec(dllexport) const char *DESCRIPTION = "Compass bar for Dark Souls Remastered (test build 1b: bonfire markers; logs to FirekeeperCompass.log).";
+extern "C" __declspec(dllexport) const char *DESCRIPTION = "Compass bar with bonfire markers and pinned objectives for Dark Souls Remastered. Back (controller) or F7 opens the pin list.";
 
 namespace
 {
 	HMODULE g_self = nullptr;
 	bool g_started = false;
-	bool g_show_bar = true, g_show_debug = true, g_show_markers = true;
-	float g_max_distance = 120.f; // metres (game units); farther bonfires are hidden
-	int g_max_markers = 5;        // at most this many, nearest first
-	bool g_show_far_grey = false; // show farther ones as small grey icons
+	std::wstring g_base_path; // ...\FirekeeperCompass
 
-	struct Marker { std::string kind, name, map; Vec3 pos; };
+	// Settings (saved in ReShade.ini, section [FirekeeperCompass]).
+	bool g_show_bar = true, g_show_debug = false, g_show_objectives = true, g_show_far_grey = false;
+	float g_max_distance = 120.f;
+	int g_max_markers = 5;
+
+	struct Kind { const char *id; const char *label; bool shown; };
+	Kind g_kinds[] = { { "bonfire", "Bonfires", true }, { "boss", "Bosses / fog gates", true }, { "npc", "NPCs and merchants", true },
+		{ "entrance", "Area entrances", true }, { "item", "Items", true } };
+	Kind *kind_of(const std::string &id) { for (Kind &k : g_kinds) if (id == k.id) return &k; return nullptr; }
+
+	struct Marker { std::string kind, name, map; Vec3 pos; bool pinned = false; };
 	std::vector<Marker> g_markers;
+	std::vector<int> g_pin_order; // indices into g_markers, in the order pinned
 
-	void load_markers(const std::wstring &path)
+	// ---------- files ----------
+
+	std::string key_of(const Marker &m) { return m.kind + "\t" + m.map + "\t" + m.name; }
+
+	void save_pins()
 	{
-		std::ifstream in(path);
+		std::ofstream out(g_base_path + L"-pins.txt");
+		for (int i : g_pin_order) out << key_of(g_markers[i]) << "\n";
+	}
+
+	void load_files()
+	{
+		std::ifstream in(g_base_path + L"-markers.tsv");
 		std::string line;
 		while (std::getline(in, line))
 		{
@@ -46,15 +66,31 @@ namespace
 				g_markers.push_back(m);
 			}
 		}
-		char msg[128]; std::snprintf(msg, sizeof(msg), "Loaded %zu markers", g_markers.size());
+		std::ifstream pins(g_base_path + L"-pins.txt");
+		while (std::getline(pins, line))
+			for (int i = 0; i < int(g_markers.size()); ++i)
+				if (!g_markers[i].pinned && key_of(g_markers[i]) == line) { g_markers[i].pinned = true; g_pin_order.push_back(i); break; }
+		char msg[160]; std::snprintf(msg, sizeof(msg), "Loaded %zu markers, %zu pinned; controller hook %s", g_markers.size(), g_pin_order.size(),
+			input::installed() ? "installed (Back opens the pin list)" : "NOT installed (use F7)");
 		probe::note(msg);
 	}
 
+	void toggle_pin(int i)
+	{
+		Marker &m = g_markers[i];
+		m.pinned = !m.pinned;
+		if (m.pinned) g_pin_order.push_back(i);
+		else g_pin_order.erase(std::remove(g_pin_order.begin(), g_pin_order.end(), i), g_pin_order.end());
+		save_pins();
+		char msg[200]; std::snprintf(msg, sizeof(msg), "%s %s", m.pinned ? "Pinned" : "Unpinned", m.name.c_str());
+		probe::note(msg);
+	}
+
+	// ---------- drawing helpers ----------
+
 	float wrap180(float a) { a = std::fmod(a + 180.f, 360.f); if (a < 0) a += 360.f; return a - 180.f; }
+	ImU32 col(int r, int g, int b, float a) { return IM_COL32(r, g, b, int(std::clamp(a, 0.f, 1.f) * 255.f)); }
 
-	ImU32 col(int r, int g, int b, float a) { return IM_COL32(r, g, b, int(a * 255.f)); }
-
-	// Text size at font size fs (ReShade exposes CalcTextSize at the current size only).
 	ImVec2 text_size(float fs, const char *t)
 	{
 		const ImVec2 v = ImGui::CalcTextSize(t, nullptr, false, -1.f);
@@ -62,75 +98,40 @@ namespace
 		return { v.x * k, v.y * k };
 	}
 
-	// Up/down arrow: a small filled triangle.
+	void text(ImDrawList *dl, float fs, float x, float y, ImU32 c, const char *t, bool shadow = true)
+	{
+		if (shadow) dl->AddText(ImGui::GetFont(), fs, { x + 1, y + 1 }, col(0, 0, 0, ((c >> 24) & 0xFF) / 255.f * 0.8f), t);
+		dl->AddText(ImGui::GetFont(), fs, { x, y }, c, t);
+	}
+
 	void arrow(ImDrawList *dl, float x, float y, float size, bool up, ImU32 c)
 	{
 		if (up) dl->AddTriangleFilled({ x - size, y + size * 0.6f }, { x + size, y + size * 0.6f }, { x, y - size * 0.6f }, c);
 		else dl->AddTriangleFilled({ x - size, y - size * 0.6f }, { x + size, y - size * 0.6f }, { x, y + size * 0.6f }, c);
 	}
 
-	void draw_markers(ImDrawList *dl, float cx, float w, float span, float top, float h, float s, float heading, ImFont *font, float fs)
+	// A flame: a teardrop with a pointed tip, centred on (x, y); size = bulb radius.
+	void flame(ImDrawList *dl, float x, float y, float size, ImU32 outer, ImU32 inner, ImU32 outline)
 	{
-		Vec3 p;
-		if (!g_show_markers || !probe::live_position(p)) return;
-		const float mid = top + h * 0.5f;
-		int focus = -1; float focus_r = 6.f;
-		struct Shown { int i; float r, dist, dy; };
-		std::vector<Shown> shown;
-		for (int i = 0; i < int(g_markers.size()); ++i)
-		{
-			const Marker &m = g_markers[i];
-			const float dx = m.pos.x - p.x, dz = m.pos.z - p.z, dy = m.pos.y - p.y;
-			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-			const bool is_far = dist > g_max_distance;
-			if ((is_far && !g_show_far_grey) || dist < 1.5f) continue;
-			const float r = wrap180(std::atan2(dx, dz) * 57.29578f - heading);
-			if (std::fabs(r) > span * 0.5f) continue;
-			shown.push_back({ i, r, dist, dy });
-			if (std::fabs(r) < focus_r) { focus_r = std::fabs(r); focus = int(shown.size()) - 1; }
-		}
-		// Nearest first, at most g_max_markers in range; the focus is picked among those.
-		std::sort(shown.begin(), shown.end(), [](const Shown &a, const Shown &b) { return a.dist < b.dist; });
-		int in_range = 0;
-		std::vector<Shown> kept;
-		for (const Shown &m : shown)
-			if (m.dist > g_max_distance || in_range++ < g_max_markers) kept.push_back(m);
-		shown.swap(kept);
-		focus = -1; focus_r = 6.f;
-		for (int k = 0; k < int(shown.size()); ++k)
-			if (shown[k].dist <= g_max_distance && std::fabs(shown[k].r) < focus_r) { focus_r = std::fabs(shown[k].r); focus = k; }
-		for (int k = int(shown.size()) - 1; k >= 0; --k) // farthest first, so near ones draw on top
-		{
-			const Shown &m = shown[k];
-			const float x = cx + m.r / (span * 0.5f) * (w * 0.5f);
-			const float a = std::min(1.f, (1.f - std::fabs(m.r) / (span * 0.5f)) * 2.5f) * (k == focus ? 1.f : 0.85f);
-			const bool is_far = m.dist > g_max_distance;
-			// Size grows as you get closer: 1x at the edge of the range, 2x within 10 m.
-			const float near_k = is_far ? 0.6f : 1.f + std::clamp((g_max_distance - m.dist) / std::max(1.f, g_max_distance - 10.f), 0.f, 1.f);
-			const float sz = 9.f * near_k * (k == focus ? 1.15f : 1.f) * s;
-			const ImU32 outer = is_far ? col(150, 150, 150, a * 0.5f) : col(255, 150, 40, a);
-			const ImU32 inner = is_far ? col(200, 200, 200, a * 0.5f) : col(255, 230, 150, a);
-			dl->AddQuadFilled({ x, mid - sz * 1.4f - 1.5f * s }, { x + sz * 0.8f + 1.5f * s, mid }, { x, mid + sz + 1.5f * s }, { x - sz * 0.8f - 1.5f * s, mid }, col(0, 0, 0, a * 0.6f));
-			// Bonfire icon: an orange flame-like diamond.
-			dl->AddQuadFilled({ x, mid - sz * 1.4f }, { x + sz * 0.8f, mid }, { x, mid + sz }, { x - sz * 0.8f, mid }, outer);
-			dl->AddQuadFilled({ x, mid - sz * 0.6f }, { x + sz * 0.35f, mid + sz * 0.1f }, { x, mid + sz * 0.6f }, { x - sz * 0.35f, mid + sz * 0.1f }, inner);
-			if (!is_far && m.dy > 3.f) arrow(dl, x + sz * 1.5f, mid - sz * 0.7f, 0.55f * sz, true, col(245, 235, 210, a));
-			else if (!is_far && m.dy < -3.f) arrow(dl, x + sz * 1.5f, mid + sz * 0.7f, 0.55f * sz, false, col(245, 235, 210, a));
-		}
-		if (focus >= 0)
-		{
-			const Shown &m = shown[focus];
-			char line[200];
-			if (std::fabs(m.dy) > 3.f)
-				std::snprintf(line, sizeof(line), "%s   %.0f m   %.0f m %s", g_markers[m.i].name.c_str(), m.dist, std::fabs(m.dy), m.dy > 0 ? "above" : "below");
-			else
-				std::snprintf(line, sizeof(line), "%s   %.0f m", g_markers[m.i].name.c_str(), m.dist);
-			const ImVec2 ts = text_size(fs, line);
-			const float ty = top - ts.y - 4.f * s;
-			dl->AddText(font, fs, { cx - ts.x * 0.5f, ty }, col(245, 235, 210, 0.95f), line);
-			if (std::fabs(m.dy) > 3.f) arrow(dl, cx + ts.x * 0.5f + 9.f * s, ty + ts.y * 0.5f, 4.f * s, m.dy > 0, col(245, 235, 210, 0.95f));
-		}
+		auto shape = [&](float r, float lift, ImU32 c) {
+			ImVec2 pts[24];
+			const float cy = y + r * 0.45f + lift;
+			pts[0] = { x + r * 0.15f, cy - r * 2.3f }; // tip, leaning a little like a flicker
+			for (int i = 0; i < 23; ++i)
+			{
+				const float a = (-35.f + 250.f * i / 22.f) * 3.14159265f / 180.f; // right side, round bottom, left side
+				pts[i + 1] = { x + std::cos(a) * r, cy + std::sin(a) * r };
+			}
+			dl->AddConvexPolyFilled(pts, 24, c, 0);
+		};
+		shape(size + 1.5f, 0.f, outline);
+		shape(size, 0.f, outer);
+		shape(size * 0.5f, size * 0.25f, inner);
 	}
+
+	// ---------- compass ----------
+
+	struct Shown { int i; float r, dist, dy; bool in_view; };
 
 	void draw_compass(const ProbeView &v)
 	{
@@ -139,105 +140,309 @@ namespace
 		const float s = io.DisplaySize.y / 1080.f;
 		const float w = io.DisplaySize.x * 0.38f, h = 36.f * s;
 		const float cx = io.DisplaySize.x * 0.5f, top = 44.f * s, mid = top + h * 0.5f;
-		const float left = cx - w * 0.5f, right = cx + w * 0.5f;
-		const float span = 180.f; // degrees visible across the bar
+		const float left = cx - w * 0.5f, right = cx + w * 0.5f, half = w * 0.5f;
+		const float span = 180.f;
+		const float big = 20.f * s, small = 15.f * s;
 
-		// Band: dark, fading out at both ends.
 		const float fade = w * 0.18f;
 		dl->AddRectFilledMultiColor({ left, top }, { left + fade, top + h }, col(0, 0, 0, 0), col(0, 0, 0, 0.45f), col(0, 0, 0, 0.45f), col(0, 0, 0, 0));
 		dl->AddRectFilled({ left + fade, top }, { right - fade, top + h }, col(0, 0, 0, 0.45f));
 		dl->AddRectFilledMultiColor({ right - fade, top }, { right, top + h }, col(0, 0, 0, 0.45f), col(0, 0, 0, 0), col(0, 0, 0, 0), col(0, 0, 0, 0.45f));
 
 		float heading = 0;
-		const bool have = v.have_heading && probe::heading_from(v.camera_matrix, v.camera_variant, heading);
-		ImFont *font = ImGui::GetFont();
-		const float big = 20.f * s, small = 14.f * s;
-
-		if (have)
-		{
-			for (int deg = 0; deg < 360; deg += 15)
-			{
-				const float r = wrap180(float(deg) - heading);
-				if (std::fabs(r) > span * 0.5f) continue;
-				const float x = cx + r / (span * 0.5f) * (w * 0.5f);
-				const float edge = 1.f - std::fabs(r) / (span * 0.5f); // fade towards the ends
-				const float a = std::min(1.f, edge * 2.5f);
-				const char *label = deg == 0 ? "N" : deg == 90 ? "E" : deg == 180 ? "S" : deg == 270 ? "W" :
-					deg == 45 ? "NE" : deg == 135 ? "SE" : deg == 225 ? "SW" : deg == 315 ? "NW" : nullptr;
-				if (label)
-				{
-					const bool cardinal = deg % 90 == 0;
-					const float fs = cardinal ? big : small;
-					const ImVec2 ts = text_size(fs, label);
-					dl->AddText(font, fs, { x - ts.x * 0.5f, mid - ts.y * 0.5f }, cardinal ? col(235, 225, 200, a) : col(200, 190, 170, a * 0.85f), label);
-				}
-				else
-					dl->AddLine({ x, mid - 4.f * s }, { x, mid + 4.f * s }, col(200, 190, 170, a * 0.7f), 1.5f * s);
-			}
-			draw_markers(dl, cx, w, span, top, h, s, heading, font, small * 1.15f);
-			// Centre notch.
-			dl->AddTriangleFilled({ cx - 5.f * s, top + h + 6.f * s }, { cx + 5.f * s, top + h + 6.f * s }, { cx, top + h }, col(235, 225, 200, 0.9f));
-		}
-		else
+		if (!(v.have_heading && probe::heading_from(v.camera_matrix, v.camera_variant, heading)))
 		{
 			const char *msg = "Compass: searching...";
 			const ImVec2 ts = text_size(small, msg);
-			dl->AddText(font, small, { cx - ts.x * 0.5f, mid - ts.y * 0.5f }, col(200, 190, 170, 0.8f), msg);
+			text(dl, small, cx - ts.x * 0.5f, mid - ts.y * 0.5f, col(200, 190, 170, 0.8f), msg);
+			return;
 		}
+
+		for (int deg = 0; deg < 360; deg += 15)
+		{
+			const float r = wrap180(float(deg) - heading);
+			if (std::fabs(r) > span * 0.5f) continue;
+			const float x = cx + r / (span * 0.5f) * half;
+			const float a = std::min(1.f, (1.f - std::fabs(r) / (span * 0.5f)) * 2.5f);
+			const char *label = deg == 0 ? "N" : deg == 90 ? "E" : deg == 180 ? "S" : deg == 270 ? "W" :
+				deg == 45 ? "NE" : deg == 135 ? "SE" : deg == 225 ? "SW" : deg == 315 ? "NW" : nullptr;
+			if (label)
+			{
+				const bool cardinal = deg % 90 == 0;
+				const float fs = cardinal ? big : small;
+				const ImVec2 ts = text_size(fs, label);
+				text(dl, fs, x - ts.x * 0.5f, mid - ts.y * 0.5f, cardinal ? col(235, 225, 200, a) : col(200, 190, 170, a * 0.85f), label, false);
+			}
+			else
+				dl->AddLine({ x, mid - 4.f * s }, { x, mid + 4.f * s }, col(200, 190, 170, a * 0.7f), 1.5f * s);
+		}
+
+		Vec3 p;
+		if (probe::live_position(p))
+		{
+			std::vector<Shown> shown;
+			for (int i = 0; i < int(g_markers.size()); ++i)
+			{
+				const Marker &m = g_markers[i];
+				const Kind *k = kind_of(m.kind);
+				if (k && !k->shown && !m.pinned) continue;
+				const float dx = m.pos.x - p.x, dz = m.pos.z - p.z, dy = m.pos.y - p.y;
+				const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+				if (dist < 1.5f) continue;
+				const float r = wrap180(std::atan2(dx, dz) * 57.29578f - heading);
+				const bool in_view = std::fabs(r) <= span * 0.5f;
+				if (!m.pinned && (!in_view || (dist > g_max_distance && !g_show_far_grey))) continue;
+				shown.push_back({ i, r, dist, dy, in_view });
+			}
+			std::sort(shown.begin(), shown.end(), [](const Shown &a, const Shown &b) { return a.dist < b.dist; });
+			std::vector<Shown> kept; int in_range = 0;
+			for (const Shown &m : shown)
+				if (g_markers[m.i].pinned || m.dist > g_max_distance || in_range++ < g_max_markers) kept.push_back(m);
+			shown.swap(kept);
+
+			int focus = -1; float focus_r = 6.f;
+			for (int k = 0; k < int(shown.size()); ++k)
+				if (shown[k].in_view && (shown[k].dist <= g_max_distance || g_markers[shown[k].i].pinned) && std::fabs(shown[k].r) < focus_r)
+				{ focus_r = std::fabs(shown[k].r); focus = k; }
+
+			for (int k = int(shown.size()) - 1; k >= 0; --k)
+			{
+				const Shown &m = shown[k];
+				const bool pinned = g_markers[m.i].pinned;
+				const bool grey = !pinned && m.dist > g_max_distance;
+				const float r = std::clamp(m.r, -span * 0.5f, span * 0.5f);
+				const float x = cx + r / (span * 0.5f) * (half - 14.f * s);
+				const float a = m.in_view ? std::min(1.f, (1.f - std::fabs(m.r) / (span * 0.5f)) * 2.5f + (pinned ? 0.5f : 0.f)) : 0.9f;
+				const float range = std::max(g_max_distance, 1.f);
+				const float grow = grey ? 0.6f : 1.f + std::clamp((range - m.dist) / std::max(1.f, range - 10.f), 0.f, 1.f);
+				const float sz = 7.f * grow * (k == focus ? 1.15f : 1.f) * (pinned ? 1.1f : 1.f) * s;
+				const ImU32 outer = grey ? col(150, 150, 150, a * 0.5f) : pinned ? col(255, 210, 80, a) : col(255, 140, 30, a);
+				const ImU32 inner = grey ? col(210, 210, 210, a * 0.5f) : col(255, 240, 180, a);
+				flame(dl, x, mid - 1.f * s, sz, outer, inner, col(0, 0, 0, a * 0.6f));
+				if (pinned) dl->AddCircle({ x, mid }, sz * 2.f, col(255, 210, 80, a * 0.8f), 0, 1.5f * s);
+				if (!m.in_view) // behind you: a pointer at the bar's end, the way to turn
+				{
+					const float d = m.r > 0 ? 1.f : -1.f;
+					dl->AddTriangleFilled({ x + d * sz * 2.0f, mid - sz * 0.7f }, { x + d * sz * 2.0f, mid + sz * 0.7f }, { x + d * sz * 3.0f, mid }, col(255, 210, 80, a));
+				}
+				if (!grey && m.dy > 3.f) arrow(dl, x + sz * 1.5f, mid - sz * 1.0f, 0.6f * sz, true, col(245, 235, 210, a));
+				else if (!grey && m.dy < -3.f) arrow(dl, x + sz * 1.5f, mid + sz * 0.9f, 0.6f * sz, false, col(245, 235, 210, a));
+			}
+			if (focus >= 0)
+			{
+				const Shown &m = shown[focus];
+				char line[200];
+				if (std::fabs(m.dy) > 3.f)
+					std::snprintf(line, sizeof(line), "%s   %.0f m   %.0f m %s", g_markers[m.i].name.c_str(), m.dist, std::fabs(m.dy), m.dy > 0 ? "above" : "below");
+				else
+					std::snprintf(line, sizeof(line), "%s   %.0f m", g_markers[m.i].name.c_str(), m.dist);
+				const float fs = small * 1.1f;
+				const ImVec2 ts = text_size(fs, line);
+				const float ty = top - ts.y - 6.f * s;
+				text(dl, fs, cx - ts.x * 0.5f, ty, col(245, 235, 210, 0.95f), line);
+				if (std::fabs(m.dy) > 3.f) arrow(dl, cx + ts.x * 0.5f + 10.f * s, ty + ts.y * 0.5f, 4.5f * s, m.dy > 0, col(245, 235, 210, 0.95f));
+			}
+		}
+
+		dl->AddTriangleFilled({ cx - 5.f * s, top + h + 6.f * s }, { cx + 5.f * s, top + h + 6.f * s }, { cx, top + h }, col(235, 225, 200, 0.9f));
 
 		if (g_show_debug)
 		{
 			char line[256];
-			std::snprintf(line, sizeof(line), "%s   heading %.0f%s", v.status.c_str(), have ? heading : 0.f, v.variant_confirmed ? "" : " (unconfirmed)");
-			dl->AddText(font, small, { left + fade, top + h + 10.f * s }, col(220, 220, 220, 0.75f), line);
-			if (v.have_position)
-			{
-				std::snprintf(line, sizeof(line), "x %.1f  y %.1f  z %.1f", v.position.x, v.position.y, v.position.z);
-				dl->AddText(font, small, { left + fade, top + h + 10.f * s + small * 1.2f }, col(220, 220, 220, 0.75f), line);
-			}
-		}
-		if (v.marks && ImGui::GetTime() >= 0)
-		{
-			static int shown = 0; static double until = 0;
-			if (v.marks != shown) { shown = v.marks; until = ImGui::GetTime() + 2.0; }
-			if (ImGui::GetTime() < until)
-			{
-				char line[64]; std::snprintf(line, sizeof(line), "Marked %d", v.marks);
-				const ImVec2 ts = text_size(big, line);
-				dl->AddText(font, big, { cx - ts.x * 0.5f, top + h + 40.f * s }, col(255, 220, 120, 1.f), line);
-			}
+			std::snprintf(line, sizeof(line), "%s   heading %.0f", v.status.c_str(), heading);
+			text(dl, small, left + fade, top + h + 10.f * s, col(220, 220, 220, 0.75f), line);
 		}
 	}
 
-	void on_overlay(reshade::api::effect_runtime *)
+	// ---------- objectives list (top right) ----------
+
+	void draw_objectives()
+	{
+		if (!g_show_objectives || g_pin_order.empty()) return;
+		Vec3 p; const bool hp = probe::live_position(p);
+		ImGuiIO &io = ImGui::GetIO();
+		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
+		const float s = io.DisplaySize.y / 1080.f, fs = 17.f * s, row = fs * 1.45f;
+		const float width = 380.f * s, x1 = io.DisplaySize.x - 40.f * s, x0 = x1 - width;
+		float y = 120.f * s;
+		const float bottom = y + row * (1.3f + float(g_pin_order.size()));
+		dl->AddRectFilledMultiColor({ x0 - 20.f * s, y - 8.f * s }, { x1 + 10.f * s, bottom }, col(0, 0, 0, 0), col(0, 0, 0, 0.45f), col(0, 0, 0, 0.45f), col(0, 0, 0, 0));
+		text(dl, fs * 1.1f, x0, y, col(235, 225, 200, 0.95f), "Objectives");
+		y += row * 1.3f;
+		for (int i : g_pin_order)
+		{
+			const Marker &m = g_markers[i];
+			flame(dl, x0 + 7.f * s, y + fs * 0.55f, 4.5f * s, col(255, 210, 80, 1), col(255, 240, 180, 1), col(0, 0, 0, 0.6f));
+			text(dl, fs, x0 + 20.f * s, y, col(240, 232, 215, 0.95f), m.name.c_str());
+			if (hp)
+			{
+				const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
+				char d[32]; std::snprintf(d, sizeof(d), "%.0f m", std::sqrt(dx * dx + dy * dy + dz * dz));
+				const ImVec2 ts = text_size(fs, d);
+				text(dl, fs, x1 - ts.x - 16.f * s, y, col(210, 200, 180, 0.9f), d);
+				if (std::fabs(dy) > 3.f) arrow(dl, x1 - 6.f * s, y + fs * 0.55f, 4.5f * s, dy > 0, col(210, 200, 180, 0.9f));
+			}
+			y += row;
+		}
+	}
+
+	// ---------- pin list ----------
+
+	bool g_menu = false;
+	int g_menu_kind = 0, g_menu_sel = 0, g_menu_top = 0;
+	bool g_key_was[256] = {};
+
+	bool key_pressed(int vk)
+	{
+		const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+		const bool pressed = down && !g_key_was[vk];
+		g_key_was[vk] = down;
+		return pressed;
+	}
+
+	std::vector<int> menu_items(const Vec3 &p, bool hp)
+	{
+		std::vector<int> items;
+		for (int i = 0; i < int(g_markers.size()); ++i)
+			if (g_markers[i].kind == g_kinds[g_menu_kind].id) items.push_back(i);
+		if (hp)
+			std::sort(items.begin(), items.end(), [&](int a, int b) {
+				auto d = [&](const Marker &m) { return (m.pos.x - p.x) * (m.pos.x - p.x) + (m.pos.y - p.y) * (m.pos.y - p.y) + (m.pos.z - p.z) * (m.pos.z - p.z); };
+				return d(g_markers[a]) < d(g_markers[b]);
+			});
+		return items;
+	}
+
+	void set_menu(bool open)
+	{
+		g_menu = open;
+		input::set_menu_open(open);
+		if (open) { g_menu_sel = 0; g_menu_top = 0; }
+	}
+
+	void draw_menu()
+	{
+		Vec3 p; const bool hp = probe::live_position(p);
+		const std::vector<int> items = menu_items(p, hp);
+		const int count = int(items.size());
+
+		// Input: the controller via the game's own polling (input.cpp), the keyboard here.
+		const uint16_t pad = input::take_pressed();
+		const bool toggle = (pad & input::kBack) || key_pressed(VK_F7);
+		const bool up = (pad & input::kUp) || key_pressed(VK_UP), down = (pad & input::kDown) || key_pressed(VK_DOWN);
+		const bool pick = (pad & input::kA) || key_pressed(VK_RETURN);
+		const bool close = (pad & input::kB) || key_pressed(VK_BACK);
+		const bool prev_kind = (pad & (input::kLB | input::kLeft)) || key_pressed(VK_LEFT);
+		const bool next_kind = (pad & (input::kRB | input::kRight)) || key_pressed(VK_RIGHT);
+		if (!g_menu) { if (toggle) set_menu(true); return; }
+		if (toggle || close) { set_menu(false); return; }
+		const int kinds = int(std::size(g_kinds));
+		if (prev_kind) { g_menu_kind = (g_menu_kind + kinds - 1) % kinds; g_menu_sel = g_menu_top = 0; return; }
+		if (next_kind) { g_menu_kind = (g_menu_kind + 1) % kinds; g_menu_sel = g_menu_top = 0; return; }
+		if (count > 0)
+		{
+			if (up) g_menu_sel = (g_menu_sel + count - 1) % count;
+			if (down) g_menu_sel = (g_menu_sel + 1) % count;
+			g_menu_sel = std::clamp(g_menu_sel, 0, count - 1);
+			if (pick) toggle_pin(items[g_menu_sel]);
+		}
+
+		ImGuiIO &io = ImGui::GetIO();
+		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
+		const float s = io.DisplaySize.y / 1080.f, fs = 19.f * s, row = fs * 1.5f;
+		const int rows = 14;
+		const float width = 620.f * s, x0 = (io.DisplaySize.x - width) * 0.5f, y0 = 170.f * s;
+		const float height = row * (rows + 3.6f);
+		dl->AddRectFilled({ x0, y0 }, { x0 + width, y0 + height }, col(10, 8, 6, 0.86f), 6.f * s, 0);
+		dl->AddRect({ x0, y0 }, { x0 + width, y0 + height }, col(200, 170, 110, 0.6f), 6.f * s, 0, 1.5f * s);
+
+		char head[96]; std::snprintf(head, sizeof(head), "Pin objectives:  <  %s  >", g_kinds[g_menu_kind].label);
+		text(dl, fs * 1.1f, x0 + 18.f * s, y0 + 12.f * s, col(240, 225, 190, 1), head);
+		float y = y0 + 12.f * s + row * 1.4f;
+		if (items.empty())
+			text(dl, fs, x0 + 18.f * s, y, col(180, 170, 150, 0.9f), "None yet (coming in a later build)");
+		if (g_menu_sel < g_menu_top) g_menu_top = g_menu_sel;
+		if (g_menu_sel >= g_menu_top + rows) g_menu_top = g_menu_sel - rows + 1;
+		for (int k = g_menu_top; k < count && k < g_menu_top + rows; ++k)
+		{
+			const Marker &m = g_markers[items[k]];
+			if (k == g_menu_sel) dl->AddRectFilled({ x0 + 8.f * s, y - 3.f * s }, { x0 + width - 8.f * s, y + row - 5.f * s }, col(200, 160, 90, 0.28f), 3.f * s, 0);
+			if (m.pinned) flame(dl, x0 + 24.f * s, y + fs * 0.55f, 5.f * s, col(255, 210, 80, 1), col(255, 240, 180, 1), col(0, 0, 0, 0.6f));
+			text(dl, fs, x0 + 40.f * s, y, m.pinned ? col(255, 225, 140, 1) : col(230, 222, 205, 0.95f), m.name.c_str());
+			if (hp)
+			{
+				const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
+				char d[32]; std::snprintf(d, sizeof(d), "%.0f m", std::sqrt(dx * dx + dy * dy + dz * dz));
+				const ImVec2 ts = text_size(fs, d);
+				text(dl, fs, x0 + width - ts.x - 22.f * s, y, col(200, 190, 170, 0.9f), d);
+			}
+			y += row;
+		}
+		const char *hint = input::installed() ? "D-pad: move    A: pin / unpin    LB / RB: kind    B or Back: close"
+			: "Arrows: move    Enter: pin / unpin    Left / Right: kind    F7 or Backspace: close";
+		text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, col(190, 180, 160, 0.85f), hint);
+	}
+
+	// ---------- ReShade callbacks ----------
+
+	void load_settings(reshade::api::effect_runtime *rt)
+	{
+		reshade::get_config_value(rt, "FirekeeperCompass", "ShowBar", g_show_bar);
+		reshade::get_config_value(rt, "FirekeeperCompass", "ShowTestInfo", g_show_debug);
+		reshade::get_config_value(rt, "FirekeeperCompass", "ShowObjectives", g_show_objectives);
+		reshade::get_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
+		reshade::get_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
+		reshade::get_config_value(rt, "FirekeeperCompass", "MaxMarkers", g_max_markers);
+		for (Kind &k : g_kinds) reshade::get_config_value(rt, "FirekeeperCompass", (std::string("Show_") + k.id).c_str(), k.shown);
+	}
+
+	void save_settings(reshade::api::effect_runtime *rt)
+	{
+		reshade::set_config_value(rt, "FirekeeperCompass", "ShowBar", g_show_bar);
+		reshade::set_config_value(rt, "FirekeeperCompass", "ShowTestInfo", g_show_debug);
+		reshade::set_config_value(rt, "FirekeeperCompass", "ShowObjectives", g_show_objectives);
+		reshade::set_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
+		reshade::set_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
+		reshade::set_config_value(rt, "FirekeeperCompass", "MaxMarkers", g_max_markers);
+		for (Kind &k : g_kinds) reshade::set_config_value(rt, "FirekeeperCompass", (std::string("Show_") + k.id).c_str(), k.shown);
+	}
+
+	void on_overlay(reshade::api::effect_runtime *rt)
 	{
 		if (!g_started)
 		{
 			wchar_t path[MAX_PATH];
 			GetModuleFileNameW(g_self, path, MAX_PATH);
 			std::wstring p(path);
-			p = p.substr(0, p.find_last_of(L"\\/") + 1) + L"FirekeeperCompass.log";
-			probe::start(p);
-			load_markers(p.substr(0, p.size() - 4) + L"-markers.tsv");
+			g_base_path = p.substr(0, p.find_last_of(L"\\/") + 1) + L"FirekeeperCompass";
+			probe::start(g_base_path + L".log");
+			input::install();
+			load_settings(rt);
+			load_files();
 			g_started = true;
 		}
-		if (g_show_bar)
-			draw_compass(probe::view());
+		if (g_show_bar) draw_compass(probe::view());
+		draw_objectives();
+		draw_menu();
 	}
 
-	void on_settings(reshade::api::effect_runtime *)
+	void on_settings(reshade::api::effect_runtime *rt)
 	{
-		ImGui::Checkbox("Show compass bar", &g_show_bar);
-		ImGui::Checkbox("Show test info under the bar", &g_show_debug);
-		ImGui::Checkbox("Show bonfire markers", &g_show_markers);
-		ImGui::SliderFloat("Marker range (m)", &g_max_distance, 30.f, 1000.f, "%.0f", 0);
-		ImGui::SliderInt("Most markers shown", &g_max_markers, 1, 15, "%d", 0);
-		ImGui::Checkbox("Show farther bonfires as small grey icons", &g_show_far_grey);
-		if (ImGui::Button("Mark now (same as F8 or L3+R3)"))
-			probe::request_mark();
+		bool changed = false;
+		changed |= ImGui::Checkbox("Show compass bar", &g_show_bar);
+		changed |= ImGui::Checkbox("Show objectives list (top right)", &g_show_objectives);
+		ImGui::TextUnformatted("Marker kinds on the compass (pinned ones always show):");
+		for (Kind &k : g_kinds) changed |= ImGui::Checkbox(k.label, &k.shown);
+		changed |= ImGui::SliderFloat("Marker range (m)", &g_max_distance, 30.f, 1000.f, "%.0f", 0);
+		changed |= ImGui::SliderInt("Most markers shown", &g_max_markers, 1, 15, "%d", 0);
+		changed |= ImGui::Checkbox("Show farther markers as small grey icons", &g_show_far_grey);
+		changed |= ImGui::Checkbox("Show test info under the bar", &g_show_debug);
+		if (changed) save_settings(rt);
+		if (ImGui::Button("Open pin list (same as Back or F7)", ImVec2(0, 0))) set_menu(true);
+		if (ImGui::Button("Mark position in the log (same as F8)", ImVec2(0, 0))) probe::request_mark();
 		ImGui::Separator();
-		for (const std::string &l : probe::debug_lines())
-			ImGui::TextUnformatted(l.c_str());
+		for (const std::string &l : probe::debug_lines()) ImGui::TextUnformatted(l.c_str());
+		ImGui::Text("Controller hook: %s", input::installed() ? "installed (Back opens the pin list)" : "not installed (use F7)");
 	}
 }
 

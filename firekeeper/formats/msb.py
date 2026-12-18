@@ -53,3 +53,35 @@ def read_parts(path: str | Path) -> list[Part]:
         parts.append(Part(_cstr(data, o + name_offset), part_type, model,
                           struct.unpack_from("<3f", data, o + 0x14), struct.unpack_from("<3f", data, o + 0x20)))
     return parts
+
+
+@dataclass
+class MsbEvent:
+    name: str
+    type: int
+    entity_id: int
+    type_data: tuple[int, int, int, int]
+
+
+def read_points(path: str | Path) -> dict[int, tuple[float, float, float]]:
+    """Point (region) index -> position. Entries: name offset, ?, index, shape, position at +0x10."""
+    data = Path(path).read_bytes()
+    points = {}
+    for o in read_sections(data)["POINT_PARAM_ST"]:
+        index = struct.unpack_from("<i", data, o + 8)[0]
+        points[index] = struct.unpack_from("<3f", data, o + 0x10)
+    return points
+
+
+def read_events(path: str | Path) -> list[MsbEvent]:
+    """Events: name offset, event index, type, type index, base data offset, type data offset.
+    Base data: part index, point index, entity id. Spawn points (type 8) keep their point index
+    in the first int of the type data."""
+    data = Path(path).read_bytes()
+    events = []
+    for o in read_sections(data)["EVENT_PARAM_ST"]:
+        name_offset, _, event_type, _, base, type_data = struct.unpack_from("<6i", data, o)
+        entity = struct.unpack_from("<i", data, o + base + 8)[0]
+        events.append(MsbEvent(_cstr(data, o + name_offset), event_type, entity,
+                               struct.unpack_from("<4i", data, o + type_data)))
+    return events
