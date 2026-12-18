@@ -17,6 +17,11 @@ namespace character
 		std::vector<std::string> effects; // active effects that have an icon in the game
 	};
 
+	// Positions of the characters the game has loaded (EnemyIns objects; NPCs are enemies too), for
+	// showing NPC markers only where someone stands. ready = false until the layout was learnt.
+	struct Live { bool ready = false; std::vector<float> xyz; };
+	Live live_characters();
+
 	// base = "...\FirekeeperCompass"; reads -effects.tsv and -equipment.tsv written by Firekeeper.
 	void start(const std::wstring &base);
 	void stop();

@@ -35,6 +35,16 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   After 4a (user): "don't need position x y z displayed, as it doesn't really give me important info. it's
   onhly important to the code. but leave it alone for now. testing first." -> drop the Position line after
   the 4a test.
+- After 4a/4b (user, 2026-12-18): "1) way too many icons in the compass, 2) many of the people icons seem to
+  be duplicates and many seem to lead to where no npcs, so they may be placeholders for npcs that will
+  appear in the future or have appeared and left 3) i should have been more clear: i want the additional
+  hud info to only appear when i open the objectives with the back key. it can sit on top of it or
+  wherever you like it best. 4) the icons getting bigger and fading away work." And: "instead of reshade,
+  could the category selection be done from the objectives menu (like press A to disable this catgory or
+  press A again to re-enable)". Build 4c: at most 6 unpinned icons in all and 2 per kind, items only
+  within 40 m; NPC icons only where a loaded character stands within 5 m; character panel only with the
+  pin list open, left of it, without the position line; Y (H on the keyboard) shows/hides the page's kind
+  (A stays pin/unpin).
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
@@ -62,7 +72,17 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 2d | After a load the compass waits until you move or turn the camera (or 60 s); loading-flag candidates logged. Also: holding D-pad up/down (or arrow keys) in the pin list scrolls (user: "it would be nice if i hold dpad up down in the objectives menu, that the selection would move"). Not yet tested. |
 | 3 | All marker kinds: 46 bonfires, 28 bosses, 46 fog gates, 70 NPCs and merchants, 420 item pickups, 40 area entrances (approximate; option A: objects too, 80 m, Kiln/Firelink Altar only with each other). Own icon per kind; "most markers shown" counts per kind. Not yet tested. |
 | 4a | Character panel: name, area (from the collision map), position, equip load, active effects; the memory layout is searched for and logged. 98 area entrances from collision shapes. Tested: name found (PlayerGameData+0xA8); armour not found (upgraded armour ids are row + level); effects not found. |
-| 4b | Armour found with upgrade levels; maximum load = (40 + Endurance) x rings, marked "*"; deeper search for the effect list. Not yet tested. |
+| 4b | Armour found with upgrade levels; maximum load = (40 + Endurance) x rings, marked "*"; deeper search for the effect list. Tested by the user (observations 1-4 above). |
+| 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Not yet tested. |
+
+## Test build 4c: what to try, what the log should say
+
+| Try | Expect on screen | Expect in the log |
+|---|---|---|
+| Walk around anywhere | At most 6 icons (plus pinned ones), no more than 2 of one kind; items only within 40 m | (nothing) |
+| Near Firelink (Crestfallen Warrior, Petrus) and where an NPC is NOT | Person icons only where someone stands | `Character position learnt on the player: PlayerIns->...`, `Character position path check 1 after moving: still matches`, `Loaded characters (EnemyIns): N` |
+| Open the pin list (Back) | Character panel to its left: name, Area, Equip load, Effects | `Equipped weight (our sum) ...`, `Deep search for effect 125000: N hits: ...` |
+| In the pin list press Y on a page | "on compass" / "hidden" top right of the list; the kind disappears from / returns to the bar; kept after a restart | `<kind>: hidden from the compass` |
 
 ## Test build 4a/4b: what to try, what the log should say
 

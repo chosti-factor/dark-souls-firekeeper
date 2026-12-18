@@ -1,4 +1,4 @@
-// Character panel data (test build 4b). Everything is searched for at runtime and logged, so one play
+// Character panel data (test build 4c). Everything is searched for at runtime and logged, so one play
 // session tells which offsets are right:
 //  - PlayerGameData: an object with that class's vtable (RTTI), pointed to from PlayerIns (or GameDataMan);
 //  - name: UTF-16 strings inside PlayerGameData (all candidates logged, the first shown);
@@ -367,10 +367,120 @@ namespace
 		return ids;
 	}
 
+	// ---------- live characters (build 4c) ----------
+	// Position path: learnt on the player (a ChrIns too) as the pointer path from PlayerIns to a float
+	// triple equal to the known position (FieldArea+0x110), checked again after the player moved.
+	// EnemyIns objects: collected from WorldChrManImp, two pointer steps deep.
+	uintptr_t g_vt_enemy = 0;
+	std::vector<size_t> g_pos_path; size_t g_pos_off = 0; bool g_pos_learnt = false; int g_pos_checks = 0;
+	Vec3 g_pos_learnt_at;
+	std::mutex g_live_lock; character::Live g_live;
+	double g_next_enemy_scan = 0;
+
+	bool read_path(uintptr_t root, const std::vector<size_t> &path, size_t off, Vec3 &out)
+	{
+		uintptr_t at = root;
+		for (size_t o : path) if (!mem::read(at + o, at) || !mem::plausible_ptr(at)) return false;
+		return mem::read(at + off, out) && std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
+	}
+
+	void learn_position_path()
+	{
+		Vec3 p; if (!probe::live_position(p)) return;
+		if (g_pos_learnt)
+		{
+			Vec3 q;
+			const float dx = p.x - g_pos_learnt_at.x, dz = p.z - g_pos_learnt_at.z;
+			if (g_pos_checks < 3 && dx * dx + dz * dz > 4.f)
+			{
+				const bool ok = read_path(g_player, g_pos_path, g_pos_off, q) && std::fabs(q.x - p.x) + std::fabs(q.y - p.y) + std::fabs(q.z - p.z) < 0.3f;
+				logf("Character position path check %d after moving: %s", g_pos_checks + 1, ok ? "still matches" : "NO MATCH, learning again");
+				if (!ok) g_pos_learnt = false; else { ++g_pos_checks; g_pos_learnt_at = p; }
+			}
+			return;
+		}
+		struct Item { uintptr_t at; std::vector<size_t> path; };
+		std::vector<Item> layer = { { g_player, {} } };
+		std::set<uintptr_t> seen;
+		for (int depth = 0; depth <= 2; ++depth)
+		{
+			std::vector<Item> next;
+			for (const Item &it : layer)
+			{
+				const size_t size = depth == 0 ? 0x1000 : 0x400;
+				std::vector<uint8_t> b(size);
+				if (!mem::copy(it.at, b.data(), size)) continue;
+				for (size_t o = 0; o + 12 <= size; o += 4)
+				{
+					Vec3 q; std::memcpy(&q, &b[o], 12);
+					if (std::fabs(q.x - p.x) + std::fabs(q.y - p.y) + std::fabs(q.z - p.z) < 0.05f && std::fabs(p.x) + std::fabs(p.z) > 1.f)
+					{
+						g_pos_path = it.path; g_pos_off = o; g_pos_learnt = true; g_pos_checks = 0; g_pos_learnt_at = p;
+						std::string ps = "PlayerIns"; for (size_t x : it.path) { char t[24]; std::snprintf(t, sizeof(t), "->+0x%zX", x); ps += t; }
+						logf("Character position learnt on the player: %s +0x%zX", ps.c_str(), o);
+						return;
+					}
+				}
+				if (depth == 2) continue;
+				for (size_t o = 0; o + 8 <= size; o += 8)
+				{
+					uintptr_t ptr = 0; std::memcpy(&ptr, &b[o], 8);
+					if (mem::plausible_ptr(ptr) && seen.insert(ptr).second && seen.size() < 3000) { Item n{ ptr, it.path }; n.path.push_back(o); next.push_back(std::move(n)); }
+				}
+			}
+			layer = std::move(next);
+		}
+	}
+
+	std::vector<uintptr_t> g_enemies;
+	void scan_enemies()
+	{
+		uintptr_t wcm = 0;
+		static const auto slots = g_mod.slots_pointing_to(g_mod.vtable_of("WorldChrManImp@NS_FRPG"));
+		if (slots.empty() || !mem::read(slots.front(), wcm)) return;
+		std::set<uintptr_t> found, seen;
+		std::vector<uintptr_t> layer = { wcm };
+		for (int depth = 0; depth <= 2; ++depth)
+		{
+			std::vector<uintptr_t> next;
+			for (uintptr_t at : layer)
+			{
+				const size_t size = depth == 0 ? 0x4000 : 0x800;
+				std::vector<uintptr_t> b(size / 8);
+				if (!mem::copy(at, b.data(), size)) continue;
+				for (uintptr_t ptr : b)
+				{
+					if (!mem::plausible_ptr(ptr) || !seen.insert(ptr).second || seen.size() > 8000) continue;
+					if (vt_is(ptr, g_vt_enemy)) found.insert(ptr);
+					else if (depth < 2) next.push_back(ptr);
+				}
+			}
+			layer = std::move(next);
+		}
+		if (found.size() != g_enemies.size()) logf("Loaded characters (EnemyIns): %zu", found.size());
+		g_enemies.assign(found.begin(), found.end());
+	}
+
+	void update_live(double t)
+	{
+		learn_position_path();
+		if (t >= g_next_enemy_scan) { scan_enemies(); g_next_enemy_scan = t + 5; }
+		character::Live live;
+		live.ready = g_pos_learnt && g_pos_checks >= 1 && !g_enemies.empty();
+		if (g_pos_learnt)
+			for (uintptr_t e : g_enemies)
+			{
+				Vec3 q;
+				if (vt_is(e, g_vt_enemy) && read_path(e, g_pos_path, g_pos_off, q)) { live.xyz.push_back(q.x); live.xyz.push_back(q.y); live.xyz.push_back(q.z); }
+			}
+		std::lock_guard l(g_live_lock); g_live = std::move(live);
+	}
+
 	// ---------- loop ----------
 
 	void reset()
 	{
+		g_pos_learnt = false; g_enemies.clear();
 		g_pgd = g_se = 0; g_equip_found = g_game_load_found = g_list_found = false;
 		g_next_equip_search = g_next_list_search = 0;
 	}
@@ -416,6 +526,7 @@ namespace
 		}
 		v.have = true;
 		{ std::lock_guard l(g_lock); v.name = g_view.name; }
+		update_live(t);
 
 		// Equipment and load
 		if (!g_equip_found && t >= g_next_equip_search) { if (!search_equipment()) { logf("Armour ids not found in PlayerGameData yet"); } g_next_equip_search = t + 30; }
@@ -481,6 +592,7 @@ namespace
 		g_vt_se = g_mod.vtable_of("SpecialEffect@NS_FRPG");
 		g_vt_egd = g_mod.vtable_of("EquipGameData@NS_FRPG");
 		g_vt_gdm = g_mod.vtable_of("GameDataMan@NS_FRPG");
+		g_vt_enemy = g_mod.vtable_of("EnemyIns@NS_FRPG");
 		logf("Character panel vtables (RVA): PlayerGameData %llX, SpecialEffect %llX, EquipGameData %llX, GameDataMan %llX",
 			g_vt_pgd ? g_vt_pgd - g_mod.base : 0, g_vt_se ? g_vt_se - g_mod.base : 0, g_vt_egd ? g_vt_egd - g_mod.base : 0, g_vt_gdm ? g_vt_gdm - g_mod.base : 0);
 		while (g_running)
@@ -501,4 +613,5 @@ namespace character
 	}
 	void stop() { g_running = false; }
 	View view() { std::lock_guard l(g_lock); return g_view; }
+	Live live_characters() { std::lock_guard l(g_live_lock); return g_live; }
 }

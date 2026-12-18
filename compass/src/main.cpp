@@ -28,13 +28,16 @@ extern "C" __declspec(dllexport) const char *DESCRIPTION = "Compass bar with bon
 namespace
 {
 	HMODULE g_self = nullptr;
+	reshade::api::effect_runtime *g_rt = nullptr; // for saving settings changed from the pin list
+	void save_settings(reshade::api::effect_runtime *rt);
 	bool g_started = false;
 	std::wstring g_base_path; // ...\FirekeeperCompass
 
 	// Settings (saved in ReShade.ini, section [FirekeeperCompass]).
 	bool g_show_bar = true, g_show_debug = false, g_show_objectives = true, g_show_far_grey = false, g_hide_in_menus = true, g_show_character = true;
 	float g_max_distance = 120.f;
-	int g_max_markers = 5;
+	int g_max_markers = 6, g_max_per_kind = 2; // total on the bar, and per kind
+	float g_item_range = 40.f; // items are many: shown only this close
 
 	struct Kind { const char *id; const char *label; bool shown; };
 	// The pin list's pages, in order. Quest Objectives (route steps from walkthroughs, in our own words)
@@ -282,6 +285,7 @@ namespace
 		if (probe::live_position(p))
 		{
 			std::vector<Shown> shown;
+			const character::Live live = character::live_characters();
 			for (int i = 0; i < int(g_markers.size()); ++i)
 			{
 				const Marker &m = g_markers[i];
@@ -293,13 +297,30 @@ namespace
 				const float r = wrap180(std::atan2(dx, dz) * 57.29578f - heading);
 				const bool in_view = std::fabs(r) <= span * 0.5f;
 				if (!m.pinned && (!in_view || (dist > g_max_distance && !g_show_far_grey))) continue;
+				if (!m.pinned && m.kind == "item" && dist > g_item_range) continue;
+				// NPC markers stand where an NPC can appear; many are for later in the story or for someone
+				// who has left. Shown only where a loaded character stands within 5 m (pins always show).
+				if (!m.pinned && m.kind == "npc")
+				{
+					bool there = false;
+					for (size_t k = 0; k + 2 < live.xyz.size() && !there; k += 3)
+					{
+						const float ex = live.xyz[k] - m.pos.x, ey = live.xyz[k + 1] - m.pos.y, ez = live.xyz[k + 2] - m.pos.z;
+						there = ex * ex + ey * ey + ez * ez < 25.f;
+					}
+					if (!there) continue;
+				}
 				shown.push_back({ i, r, dist, dy, in_view });
 			}
 			std::sort(shown.begin(), shown.end(), [](const Shown &a, const Shown &b) { return a.dist < b.dist; });
-			// "Most markers shown" counts per kind, so many items can't crowd out the bonfires.
-			std::vector<Shown> kept; std::map<std::string, int> in_range;
+			// At most g_max_markers unpinned markers in all, and g_max_per_kind of each kind, nearest first.
+			std::vector<Shown> kept; std::map<std::string, int> in_range; int total = 0;
 			for (const Shown &m : shown)
-				if (g_markers[m.i].pinned || m.dist > g_max_distance || in_range[g_markers[m.i].kind]++ < g_max_markers) kept.push_back(m);
+			{
+				const bool far_grey = m.dist > g_max_distance;
+				if (g_markers[m.i].pinned || far_grey) { kept.push_back(m); continue; }
+				if (total < g_max_markers && in_range[g_markers[m.i].kind] < g_max_per_kind) { kept.push_back(m); ++total; ++in_range[g_markers[m.i].kind]; }
+			}
 			shown.swap(kept);
 
 			int focus = -1; float focus_r = 6.f;
@@ -402,11 +423,11 @@ namespace
 		ImGuiIO &io = ImGui::GetIO();
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
 		const float s = io.DisplaySize.y / 1080.f, fs = 16.f * s, row = fs * 1.4f;
-		const float width = 380.f * s, x1 = io.DisplaySize.x - 40.f * s, x0 = x1 - width;
+		// Left of the pin list (which is 620 px wide, centred), same style.
+		const float width = 380.f * s, x1 = io.DisplaySize.x * 0.5f - 310.f * s - 24.f * s, x0 = x1 - width;
 		std::vector<std::pair<std::string, std::string>> lines;
 		const char *area = hp ? area_at(p) : nullptr;
 		lines.push_back({ "Area", area ? area : "unknown" });
-		if (hp) { char b[64]; std::snprintf(b, sizeof(b), "%.0f  %.0f  %.0f", p.x, p.y, p.z); lines.push_back({ "Position x y z", b }); }
 		if (c.load >= 0)
 		{
 			char b[96];
@@ -423,8 +444,9 @@ namespace
 		for (const std::string &e : c.effects) fx += (fx.empty() ? "" : ", ") + e;
 		if (c.have) lines.push_back({ "Effects", fx.empty() ? "none" : fx });
 		const std::string title = c.name.empty() ? "Character" : c.name;
-		const float bottom = y + row * (1.3f + float(lines.size()));
-		dl->AddRectFilledMultiColor({ x0 - 20.f * s, y - 8.f * s }, { x1 + 10.f * s, bottom }, col(0, 0, 0, 0), col(0, 0, 0, 0.45f), col(0, 0, 0, 0.45f), col(0, 0, 0, 0));
+		const float bottom = y + row * (1.6f + float(lines.size()));
+		dl->AddRectFilled({ x0 - 14.f * s, y - 12.f * s }, { x1, bottom }, col(10, 8, 6, 0.86f), 6.f * s, 0);
+		dl->AddRect({ x0 - 14.f * s, y - 12.f * s }, { x1, bottom }, col(200, 170, 110, 0.6f), 6.f * s, 0, 1.5f * s);
 		text(dl, fs * 1.1f, x0, y, col(235, 225, 200, 0.95f), title.c_str());
 		y += row * 1.3f;
 		for (auto &[label, value] : lines)
@@ -492,11 +514,18 @@ namespace
 		const bool up = (pad & input::kUp) || key_pressed(VK_UP), down = (pad & input::kDown) || key_pressed(VK_DOWN);
 		const bool pick = (pad & input::kA) || key_pressed(VK_RETURN);
 		const bool close = (pad & input::kB) || key_pressed(VK_BACK);
+		const bool kind_switch = (pad & input::kY) || key_pressed('H'); // show / hide this kind on the compass
 		const bool prev_kind = (pad & (input::kLB | input::kLeft)) || key_pressed(VK_LEFT);
 		const bool next_kind = (pad & (input::kRB | input::kRight)) || key_pressed(VK_RIGHT);
 		if (!g_menu) { if (toggle) set_menu(true); return; }
 		if (toggle || close) { set_menu(false); return; }
 		const int kinds = int(std::size(g_kinds));
+		if (kind_switch)
+		{
+			g_kinds[g_menu_kind].shown = !g_kinds[g_menu_kind].shown;
+			probe::note((std::string(g_kinds[g_menu_kind].label) + (g_kinds[g_menu_kind].shown ? ": shown on the compass" : ": hidden from the compass")).c_str());
+			if (g_rt) save_settings(g_rt);
+		}
 		if (prev_kind) { g_menu_kind = (g_menu_kind + kinds - 1) % kinds; g_menu_sel = g_menu_top = 0; return; }
 		if (next_kind) { g_menu_kind = (g_menu_kind + 1) % kinds; g_menu_sel = g_menu_top = 0; return; }
 		const uint16_t held = input::held();
@@ -522,6 +551,12 @@ namespace
 
 		char head[96]; std::snprintf(head, sizeof(head), "Pin objectives:  <  %s  >", g_kinds[g_menu_kind].label);
 		text(dl, fs * 1.1f, x0 + 18.f * s, y0 + 12.f * s, col(240, 225, 190, 1), head);
+		{
+			const bool on = g_kinds[g_menu_kind].shown;
+			const char *state = on ? "on compass" : "hidden";
+			const ImVec2 ts = text_size(fs * 0.9f, state);
+			text(dl, fs * 0.9f, x0 + width - ts.x - 22.f * s, y0 + 14.f * s, on ? col(150, 210, 140, 0.95f) : col(200, 120, 100, 0.95f), state);
+		}
 		float y = y0 + 12.f * s + row * 1.4f;
 		if (items.empty())
 		{
@@ -547,8 +582,8 @@ namespace
 			}
 			y += row;
 		}
-		const char *hint = input::installed() ? "D-pad: move    A: pin / unpin    LB / RB: kind    B or Back: close"
-			: "Arrows: move    Enter: pin / unpin    Left / Right: kind    F7 or Backspace: close";
+		const char *hint = input::installed() ? "A: pin / unpin    Y: show / hide this kind    LB / RB: kind    B: close"
+			: "Enter: pin / unpin    H: show / hide this kind    Left / Right: kind    F7: close";
 		text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, col(190, 180, 160, 0.85f), hint);
 	}
 
@@ -563,7 +598,9 @@ namespace
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
 		reshade::get_config_value(rt, "FirekeeperCompass", "HideInMenus", g_hide_in_menus);
 		reshade::get_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
-		reshade::get_config_value(rt, "FirekeeperCompass", "MaxMarkers", g_max_markers);
+		reshade::get_config_value(rt, "FirekeeperCompass", "MaxMarkersTotal", g_max_markers);
+		reshade::get_config_value(rt, "FirekeeperCompass", "MaxPerKind", g_max_per_kind);
+		reshade::get_config_value(rt, "FirekeeperCompass", "ItemRange", g_item_range);
 		for (Kind &k : g_kinds) reshade::get_config_value(rt, "FirekeeperCompass", (std::string("Show_") + k.id).c_str(), k.shown);
 	}
 
@@ -576,12 +613,15 @@ namespace
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
 		reshade::set_config_value(rt, "FirekeeperCompass", "HideInMenus", g_hide_in_menus);
 		reshade::set_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
-		reshade::set_config_value(rt, "FirekeeperCompass", "MaxMarkers", g_max_markers);
+		reshade::set_config_value(rt, "FirekeeperCompass", "MaxMarkersTotal", g_max_markers);
+		reshade::set_config_value(rt, "FirekeeperCompass", "MaxPerKind", g_max_per_kind);
+		reshade::set_config_value(rt, "FirekeeperCompass", "ItemRange", g_item_range);
 		for (Kind &k : g_kinds) reshade::set_config_value(rt, "FirekeeperCompass", (std::string("Show_") + k.id).c_str(), k.shown);
 	}
 
 	void on_overlay(reshade::api::effect_runtime *rt)
 	{
+		g_rt = rt;
 		if (!g_started)
 		{
 			wchar_t path[MAX_PATH];
@@ -602,9 +642,10 @@ namespace
 		if (!hidden)
 		{
 			if (g_show_bar) draw_compass(v);
-			draw_character(draw_objectives());
+			draw_objectives();
 		}
 		if (v.in_game || g_menu) draw_menu();
+		if (g_menu && v.in_game) draw_character(170.f * ImGui::GetIO().DisplaySize.y / 1080.f);
 		else input::take_pressed(); // drop presses made while not in game
 	}
 
@@ -613,11 +654,13 @@ namespace
 		bool changed = false;
 		changed |= ImGui::Checkbox("Show compass bar", &g_show_bar);
 		changed |= ImGui::Checkbox("Show objectives list (top right)", &g_show_objectives);
-		changed |= ImGui::Checkbox("Show character panel (name, area, position, equip load, effects)", &g_show_character);
+		changed |= ImGui::Checkbox("Show character panel next to the pin list (name, area, equip load, effects)", &g_show_character);
 		ImGui::TextUnformatted("Marker kinds on the compass (pinned ones always show):");
 		for (Kind &k : g_kinds) changed |= ImGui::Checkbox(k.label, &k.shown);
 		changed |= ImGui::SliderFloat("Marker range (m)", &g_max_distance, 30.f, 1000.f, "%.0f", 0);
-		changed |= ImGui::SliderInt("Most markers shown (per kind)", &g_max_markers, 1, 15, "%d", 0);
+		changed |= ImGui::SliderInt("Most markers shown (in all)", &g_max_markers, 1, 20, "%d", 0);
+		changed |= ImGui::SliderInt("Most markers of one kind", &g_max_per_kind, 1, 10, "%d", 0);
+		changed |= ImGui::SliderFloat("Item range (m)", &g_item_range, 10.f, 200.f, "%.0f", 0);
 		changed |= ImGui::Checkbox("Show farther markers as small grey icons", &g_show_far_grey);
 		changed |= ImGui::Checkbox("Hide while a game menu is open", &g_hide_in_menus);
 		changed |= ImGui::Checkbox("Show test info under the bar", &g_show_debug);
