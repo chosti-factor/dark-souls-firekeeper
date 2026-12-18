@@ -73,7 +73,8 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 3 | All marker kinds: 46 bonfires, 28 bosses, 46 fog gates, 70 NPCs and merchants, 420 item pickups, 40 area entrances (approximate; option A: objects too, 80 m, Kiln/Firelink Altar only with each other). Own icon per kind; "most markers shown" counts per kind. Not yet tested. |
 | 4a | Character panel: name, area (from the collision map), position, equip load, active effects; the memory layout is searched for and logged. 98 area entrances from collision shapes. Tested: name found (PlayerGameData+0xA8); armour not found (upgraded armour ids are row + level); effects not found. |
 | 4b | Armour found with upgrade levels; maximum load = (40 + Endurance) x rings, marked "*"; deeper search for the effect list. Tested by the user (observations 1-4 above). |
-| 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Not yet tested. |
+| 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Log: character positions and the effect list found; weapons missing from the load sum (id clash); effects flickered. No visual verdict yet. |
+| 4d | Load sum includes weapons (ids keyed by kind); effect list walked from its own node (no flicker). Not yet tested. |
 
 ## Test build 4c: what to try, what the log should say
 

@@ -1,4 +1,4 @@
-// Character panel data (test build 4c). Everything is searched for at runtime and logged, so one play
+// Character panel data (test build 4d). Everything is searched for at runtime and logged, so one play
 // session tells which offsets are right:
 //  - PlayerGameData: an object with that class's vtable (RTTI), pointed to from PlayerIns (or GameDataMan);
 //  - name: UTF-16 strings inside PlayerGameData (all candidates logged, the first shown);
@@ -38,7 +38,8 @@ namespace
 	struct Effect { int icon = -1; std::string name; };
 	std::unordered_map<int, Effect> g_effects;
 	struct Equip { char kind = 0; float weight = 0; std::string name; };
-	std::unordered_map<int, Equip> g_equip;
+	std::unordered_map<long long, Equip> g_equip; // key: kind << 32 | id (weapon and armour ids overlap)
+	long long equip_key(char kind, int id) { return (static_cast<long long>(kind) << 32) | static_cast<unsigned int>(id); }
 
 	constexpr int kAnchorEffect = 125000;
 	constexpr int kHavelsRing = 100, kRingOfFavor = 143;
@@ -105,7 +106,7 @@ namespace
 			if (std::getline(ls, kind, '\t') && std::getline(ls, id, '\t') && std::getline(ls, w, '\t') && !kind.empty())
 			{
 				std::getline(ls, name);
-				g_equip[std::atoi(id.c_str())] = { kind[0], float(std::atof(w.c_str())), name };
+				g_equip[equip_key(kind[0], std::atoi(id.c_str()))] = { kind[0], float(std::atof(w.c_str())), name };
 			}
 		}
 		logf("Character panel: %zu effects, %zu equipment weights loaded", g_effects.size(), g_equip.size());
@@ -113,9 +114,9 @@ namespace
 
 	const Equip *equip_of(int id, char kind)
 	{
-		auto it = g_equip.find(id);
-		if (it == g_equip.end() && (kind == 'w' || kind == 'p') && id > 0) it = g_equip.find(id - id % 100); // +1..+15 share the row (armour too: 353001)
-		return it != g_equip.end() && it->second.kind == kind ? &it->second : nullptr;
+		auto it = g_equip.find(equip_key(kind, id));
+		if (it == g_equip.end() && (kind == 'w' || kind == 'p') && id > 0) it = g_equip.find(equip_key(kind, id - id % 100)); // +1..+15 share the row (armour too: 353001)
+		return it != g_equip.end() ? &it->second : nullptr;
 	}
 
 	// ---------- name ----------
@@ -280,6 +281,7 @@ namespace
 	// Build 4a found no 125000 within two steps of SpecialEffect's first 0x100 bytes. Build 4b searches
 	// three pointer steps from PlayerIns (0x1000 bytes) and from SpecialEffect (0x400), and logs every path.
 	std::vector<size_t> g_path; uintptr_t g_path_root_kind = 0; // 0 = PlayerIns, 1 = SpecialEffect
+	uintptr_t g_anchor_node = 0; // the node holding 125000; the walk starts here (paths to it change per load)
 
 	bool deep_search()
 	{
@@ -325,6 +327,9 @@ namespace
 		size_t best = 0;
 		for (size_t h = 1; h < hits.size(); ++h)
 			if (hit_root[h] > hit_root[best] || (hit_root[h] == hit_root[best] && hits[h].size() < hits[best].size())) best = h;
+		// 4c log: the effect nodes keep the id at +0x30 with next/prev at +0x40/+0x48 (nodes sit 0x50
+		// apart in a pool, so fields past 0x50 belong to the neighbour). Prefer such a hit.
+		for (size_t h = 0; h < hits.size(); ++h) if (hit_id_off[h] == 0x30 && hit_id_off[best] != 0x30) best = h;
 		g_path = hits[best]; g_path_root_kind = hit_root[best]; g_id_off = hit_id_off[best];
 		uintptr_t node = g_path_root_kind ? g_se : g_player;
 		for (size_t o : g_path) if (!mem::read(node + o, node)) return false;
@@ -333,9 +338,10 @@ namespace
 		g_link_offs.clear();
 		std::string ls;
 		for (size_t r = 0; r < nb.size(); ++r)
-			if (nb[r] != node && valid_effect(read_id(nb[r]))) { g_link_offs.push_back(r * 8); char t[48]; std::snprintf(t, sizeof(t), " +0x%zX (-> %d)", r * 8, read_id(nb[r])); ls += t; }
-		logf("Effect list from the deep search: node links:%s", ls.empty() ? " none (only the one effect node)" : ls.c_str());
-		g_list_found = true; g_head_depth = -1;
+			if (nb[r] != node && valid_effect(read_id(nb[r])) && (g_id_off != 0x30 || r * 8 < 0x50))
+			{ g_link_offs.push_back(r * 8); char t[48]; std::snprintf(t, sizeof(t), " +0x%zX (-> %d)", r * 8, read_id(nb[r])); ls += t; }
+		logf("Effect list from the deep search: anchor node %llX, id at +0x%zX, links:%s", node, g_id_off, ls.empty() ? " none (only the one effect node)" : ls.c_str());
+		g_anchor_node = node; g_list_found = true; g_head_depth = -1;
 		return true;
 	}
 
@@ -345,8 +351,8 @@ namespace
 		uintptr_t node = 0;
 		if (g_head_depth == -1)
 		{
-			node = g_path_root_kind ? g_se : g_player;
-			for (size_t o : g_path) if (!mem::read(node + o, node)) return ids;
+			node = g_anchor_node;
+			if (read_id(node) != kAnchorEffect) { g_list_found = false; g_next_list_search = 0; logf("Effect list lost (anchor node changed): searching again"); return ids; }
 		}
 		else
 		{
@@ -480,7 +486,7 @@ namespace
 
 	void reset()
 	{
-		g_pos_learnt = false; g_enemies.clear();
+		g_pos_learnt = false; g_enemies.clear(); g_anchor_node = 0;
 		g_pgd = g_se = 0; g_equip_found = g_game_load_found = g_list_found = false;
 		g_next_equip_search = g_next_list_search = 0;
 	}
@@ -567,7 +573,7 @@ namespace
 		if (g_se && !g_list_found && t >= g_next_list_search)
 		{
 			if (!search_effect_list() && !deep_search()) logf("Effect %d not found under SpecialEffect yet", kAnchorEffect);
-			g_next_list_search = t + 30;
+			g_next_list_search = t + 5;
 		}
 		if (g_list_found)
 		{
