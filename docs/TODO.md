@@ -20,6 +20,13 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   reworded.
 - Name and place (user): "let's rename the walkthrough objectives as "Quest Objectives" and make sure it's
   the first screen in the objectives window when opened for the first time."
+- Overlapping icons (user, side chat, passed on by another session): "it bother me a bit that icons can be
+  too close together in the compass, even when they're far away in 3d space. for example, if i'm near a
+  bonfire and another is near me horizontally but far away vertically, it's far away from me in the game,
+  but the icons are overlapping each other." Of offset by height / push apart / fade by distance / nearest
+  only, chosen: "fade by distance and pass it for the next build". Done in build 3: by 3D distance,
+  markers go from 2x size and full brightness within 10 m to 0.7x and 35 % at the range's edge; pinned
+  ones stay bright; nearer markers are drawn on top.
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
@@ -56,6 +63,7 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | Pick up an item | Its marker STAYS for now (hiding collected items needs the game's pickup flags: next build) | (nothing) |
 | Pin list: LB / RB through the pages | Quest Objectives (empty), Bonfires, Bosses / fog gates, NPCs and merchants, Area entrances, Items; nearest first | `Pinned <name>` |
 | Area entrances | Approximate spots near where one area meets another; tell me which are badly off | (nothing) |
+| Stand near a bonfire with another one far above or below on the same bearing | The near one large and bright, the far one small and dim | (nothing) |
 | Settings: untick Items, or lower "Most markers shown (per kind)" | Items disappear / fewer per kind | (nothing) |
 | From 2d: loading screen | Compass hidden until you move or turn the camera | `Load began`, `Load ended`, `Loading-flag candidates` |
 

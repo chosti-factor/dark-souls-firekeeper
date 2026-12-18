@@ -274,9 +274,13 @@ namespace
 				const bool grey = !pinned && m.dist > g_max_distance;
 				const float r = std::clamp(m.r, -span * 0.5f, span * 0.5f);
 				const float x = cx + r / (span * 0.5f) * (half - 14.f * s);
-				const float a = m.in_view ? std::min(1.f, (1.f - std::fabs(m.r) / (span * 0.5f)) * 2.5f + (pinned ? 0.5f : 0.f)) : 0.9f;
 				const float range = std::max(g_max_distance, 1.f);
-				const float grow = grey ? 0.6f : 1.f + std::clamp((range - m.dist) / std::max(1.f, range - 10.f), 0.f, 1.f);
+				// closeness = 1 within 10 m, 0 at the range's edge (3D distance). Far markers are drawn smaller
+				// and dimmer so the near one stands out when two share a bearing; pinned ones stay bright.
+				const float closeness = std::clamp((range - m.dist) / std::max(1.f, range - 10.f), 0.f, 1.f);
+				const float fade = pinned || grey ? 1.f : 0.35f + 0.65f * closeness;
+				const float a = (m.in_view ? std::min(1.f, (1.f - std::fabs(m.r) / (span * 0.5f)) * 2.5f + (pinned ? 0.5f : 0.f)) : 0.9f) * fade;
+				const float grow = grey ? 0.6f : pinned ? 1.f + closeness : 0.7f + 1.3f * closeness;
 				const float sz = 7.f * grow * (k == focus ? 1.15f : 1.f) * (pinned ? 1.1f : 1.f) * s;
 				icon(dl, g_markers[m.i], x, mid, sz, a, pinned, grey);
 				if (pinned) dl->AddCircle({ x, mid }, sz * 2.f, col(255, 210, 80, a * 0.8f), 0, 1.5f * s);
