@@ -18,6 +18,10 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   That way, the could be used as "quests" to be completed. It's be nice if the overlay showed them."
   Wording: generic walkthrough wording may stay ("go to the gate"); terms the author coined must be
   reworded.
+- Name and place (user): "let's rename the walkthrough objectives as "Quest Objectives" and make sure it's
+  the first screen in the objectives window when opened for the first time."
+- Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
+  selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
   bonfires within a reasonable distance appear on the compass (or if it's selected as a quest
   objective) the others can be greyed out or invisible. also, the icons need to be larger, and the
@@ -49,6 +53,7 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | Warp from a bonfire, wait on the loading screen (bonfire in the corner) without touching anything | No compass until the screen is gone and you move or turn the camera | `Load began (...)`, later `Load ended: you moved / the camera turned, N s after it began` |
 | Same, after the load | Compass back as soon as you move | `Loading-flag candidates ...: N; MenuMan+0x...` (for the next build) |
 | Open the Start menu, a bonfire menu, a shop, talk to an NPC | Compass hidden in the Start menu; the others are logged | `Menu state (MenuMan+0x50): 0 -> X` per screen |
+| Open the pin list for the first time | It opens on "Quest Objectives" (empty for now; LB / RB go to Bonfires) | (nothing) |
 | In the pin list, hold D-pad down / up | After a short pause the selection keeps moving, stopping at the ends of the list | (nothing) |
 | Settings (Home -> Add-ons), still untried | Kind switches, range, count; kept after a restart | `[FirekeeperCompass]` appears in ReShade.ini |
 
@@ -57,7 +62,7 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 1. Bosses / fog gates, NPCs and merchants (map files: enemy parts with boss/NPC models; names from
    the game's text), items (treasure events + item lots; needs a lenient DCX reader: 4K UE Patch 1's
    item.msgbnd and MTD Update's files lack the zlib end checksum), area entrances.
-2. Objectives ("quests") in route order, in our own words, ticked from the game's event flags
+2. Quest Objectives in route order, in our own words, ticked from the game's event flags
    (boss killed, bell rung) where known.
 3. A "Compass" page in Firekeeper that writes the marker file (today: the command line only).
 4. Release: version 0.2.0 with the add-on in the release (the GitHub build now builds it).

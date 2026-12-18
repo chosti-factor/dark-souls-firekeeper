@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -33,7 +34,9 @@ namespace
 	int g_max_markers = 5;
 
 	struct Kind { const char *id; const char *label; bool shown; };
-	Kind g_kinds[] = { { "bonfire", "Bonfires", true }, { "boss", "Bosses / fog gates", true }, { "npc", "NPCs and merchants", true },
+	// The pin list's pages, in order. Quest Objectives (route steps from walkthroughs, in our own words)
+	// is first, so the list opens on it the first time in a session; after that it reopens on the last page.
+	Kind g_kinds[] = { { "quest", "Quest Objectives", true }, { "bonfire", "Bonfires", true }, { "boss", "Bosses / fog gates", true }, { "npc", "NPCs and merchants", true },
 		{ "entrance", "Area entrances", true }, { "item", "Items", true } };
 	Kind *kind_of(const std::string &id) { for (Kind &k : g_kinds) if (id == k.id) return &k; return nullptr; }
 
@@ -375,7 +378,11 @@ namespace
 		text(dl, fs * 1.1f, x0 + 18.f * s, y0 + 12.f * s, col(240, 225, 190, 1), head);
 		float y = y0 + 12.f * s + row * 1.4f;
 		if (items.empty())
+		{
 			text(dl, fs, x0 + 18.f * s, y, col(180, 170, 150, 0.9f), "None yet (coming in a later build)");
+			if (std::strcmp(g_kinds[g_menu_kind].id, "quest") == 0)
+				text(dl, fs * 0.9f, x0 + 18.f * s, y + row, col(160, 150, 130, 0.9f), "LB / RB: other pages (Bonfires, ...)");
+		}
 		if (g_menu_sel < g_menu_top) g_menu_top = g_menu_sel;
 		if (g_menu_sel >= g_menu_top + rows) g_menu_top = g_menu_sel - rows + 1;
 		for (int k = g_menu_top; k < count && k < g_menu_top + rows; ++k)

@@ -7,6 +7,7 @@
 - The compass turns with the camera only (a test build followed where your character faced), shows only in game (not at the title or during loading screens) and hides while a game menu is open; it learns which menu is open from your first few Start presses.
 - Closing the pin list with B no longer makes your character roll.
 - Holding up or down in the pin list keeps scrolling.
+- The pin list opens on a "Quest Objectives" page (route steps to follow; filled in a later build).
 - Firekeeper reads map layout (`.msb`) and text (`.fmg`) files, and writes the compass's marker list: `python -m firekeeper.compass "<game folder>"`.
 
 ## 0.1.0 (2026-12-16)
