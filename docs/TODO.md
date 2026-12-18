@@ -71,7 +71,9 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 
 1. Done in build 3 (see the table above). Still to do: hide collected items (ItemLotParam's
    getItemFlagId, e.g. 51010000, read from the game's event flags in memory) and killed bosses;
-   better area entrances.
+   better area entrances. User: "could there be more than the 16 you found?" Options A (widen, ~45-50,
+   approximate), B (read the Havok collision shapes, near exact, fresh session), C (learn in game);
+   waiting for the user's pick.
 2. Quest Objectives in route order, in our own words, ticked from the game's event flags
    (boss killed, bell rung) where known.
 3. A "Compass" page in Firekeeper that writes the marker file (today: the command line only).
