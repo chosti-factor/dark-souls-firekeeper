@@ -7,6 +7,7 @@
 #define ImTextureID ImU64
 #include <imgui.h>
 #include <reshade.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -23,7 +24,9 @@ namespace
 	HMODULE g_self = nullptr;
 	bool g_started = false;
 	bool g_show_bar = true, g_show_debug = true, g_show_markers = true;
-	float g_max_distance = 400.f; // metres (game units)
+	float g_max_distance = 120.f; // metres (game units); farther bonfires are hidden
+	int g_max_markers = 5;        // at most this many, nearest first
+	bool g_show_far_grey = false; // show farther ones as small grey icons
 
 	struct Marker { std::string kind, name, map; Vec3 pos; };
 	std::vector<Marker> g_markers;
@@ -79,23 +82,40 @@ namespace
 			const Marker &m = g_markers[i];
 			const float dx = m.pos.x - p.x, dz = m.pos.z - p.z, dy = m.pos.y - p.y;
 			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-			if (dist > g_max_distance || dist < 1.5f) continue;
+			const bool is_far = dist > g_max_distance;
+			if ((is_far && !g_show_far_grey) || dist < 1.5f) continue;
 			const float r = wrap180(std::atan2(dx, dz) * 57.29578f - heading);
 			if (std::fabs(r) > span * 0.5f) continue;
 			shown.push_back({ i, r, dist, dy });
 			if (std::fabs(r) < focus_r) { focus_r = std::fabs(r); focus = int(shown.size()) - 1; }
 		}
+		// Nearest first, at most g_max_markers in range; the focus is picked among those.
+		std::sort(shown.begin(), shown.end(), [](const Shown &a, const Shown &b) { return a.dist < b.dist; });
+		int in_range = 0;
+		std::vector<Shown> kept;
+		for (const Shown &m : shown)
+			if (m.dist > g_max_distance || in_range++ < g_max_markers) kept.push_back(m);
+		shown.swap(kept);
+		focus = -1; focus_r = 6.f;
 		for (int k = 0; k < int(shown.size()); ++k)
+			if (shown[k].dist <= g_max_distance && std::fabs(shown[k].r) < focus_r) { focus_r = std::fabs(shown[k].r); focus = k; }
+		for (int k = int(shown.size()) - 1; k >= 0; --k) // farthest first, so near ones draw on top
 		{
 			const Shown &m = shown[k];
 			const float x = cx + m.r / (span * 0.5f) * (w * 0.5f);
 			const float a = std::min(1.f, (1.f - std::fabs(m.r) / (span * 0.5f)) * 2.5f) * (k == focus ? 1.f : 0.85f);
-			const float sz = (k == focus ? 7.f : 5.5f) * s;
+			const bool is_far = m.dist > g_max_distance;
+			// Size grows as you get closer: 1x at the edge of the range, 2x within 10 m.
+			const float near_k = is_far ? 0.6f : 1.f + std::clamp((g_max_distance - m.dist) / std::max(1.f, g_max_distance - 10.f), 0.f, 1.f);
+			const float sz = 9.f * near_k * (k == focus ? 1.15f : 1.f) * s;
+			const ImU32 outer = is_far ? col(150, 150, 150, a * 0.5f) : col(255, 150, 40, a);
+			const ImU32 inner = is_far ? col(200, 200, 200, a * 0.5f) : col(255, 230, 150, a);
+			dl->AddQuadFilled({ x, mid - sz * 1.4f - 1.5f * s }, { x + sz * 0.8f + 1.5f * s, mid }, { x, mid + sz + 1.5f * s }, { x - sz * 0.8f - 1.5f * s, mid }, col(0, 0, 0, a * 0.6f));
 			// Bonfire icon: an orange flame-like diamond.
-			dl->AddQuadFilled({ x, mid - sz * 1.4f }, { x + sz * 0.8f, mid }, { x, mid + sz }, { x - sz * 0.8f, mid }, col(255, 150, 40, a));
-			dl->AddQuadFilled({ x, mid - sz * 0.6f }, { x + sz * 0.35f, mid + sz * 0.1f }, { x, mid + sz * 0.6f }, { x - sz * 0.35f, mid + sz * 0.1f }, col(255, 230, 150, a));
-			if (m.dy > 3.f) arrow(dl, x + sz * 1.6f, mid - sz * 0.6f, 3.5f * s, true, col(235, 225, 200, a));
-			else if (m.dy < -3.f) arrow(dl, x + sz * 1.6f, mid + sz * 0.6f, 3.5f * s, false, col(235, 225, 200, a));
+			dl->AddQuadFilled({ x, mid - sz * 1.4f }, { x + sz * 0.8f, mid }, { x, mid + sz }, { x - sz * 0.8f, mid }, outer);
+			dl->AddQuadFilled({ x, mid - sz * 0.6f }, { x + sz * 0.35f, mid + sz * 0.1f }, { x, mid + sz * 0.6f }, { x - sz * 0.35f, mid + sz * 0.1f }, inner);
+			if (!is_far && m.dy > 3.f) arrow(dl, x + sz * 1.5f, mid - sz * 0.7f, 0.55f * sz, true, col(245, 235, 210, a));
+			else if (!is_far && m.dy < -3.f) arrow(dl, x + sz * 1.5f, mid + sz * 0.7f, 0.55f * sz, false, col(245, 235, 210, a));
 		}
 		if (focus >= 0)
 		{
@@ -117,7 +137,7 @@ namespace
 		ImGuiIO &io = ImGui::GetIO();
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
 		const float s = io.DisplaySize.y / 1080.f;
-		const float w = io.DisplaySize.x * 0.38f, h = 30.f * s;
+		const float w = io.DisplaySize.x * 0.38f, h = 36.f * s;
 		const float cx = io.DisplaySize.x * 0.5f, top = 44.f * s, mid = top + h * 0.5f;
 		const float left = cx - w * 0.5f, right = cx + w * 0.5f;
 		const float span = 180.f; // degrees visible across the bar
@@ -210,7 +230,9 @@ namespace
 		ImGui::Checkbox("Show compass bar", &g_show_bar);
 		ImGui::Checkbox("Show test info under the bar", &g_show_debug);
 		ImGui::Checkbox("Show bonfire markers", &g_show_markers);
-		ImGui::SliderFloat("Marker range (m)", &g_max_distance, 50.f, 2000.f, "%.0f", 0);
+		ImGui::SliderFloat("Marker range (m)", &g_max_distance, 30.f, 1000.f, "%.0f", 0);
+		ImGui::SliderInt("Most markers shown", &g_max_markers, 1, 15, "%d", 0);
+		ImGui::Checkbox("Show farther bonfires as small grey icons", &g_show_far_grey);
 		if (ImGui::Button("Mark now (same as F8 or L3+R3)"))
 			probe::request_mark();
 		ImGui::Separator();
