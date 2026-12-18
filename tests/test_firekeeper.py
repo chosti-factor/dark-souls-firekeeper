@@ -185,3 +185,42 @@ class TestCompassMarkers(unittest.TestCase):
         self.assertIn("Andre of Astora", names)
         self.assertTrue(any(n.startswith("Fog gate (") for n in names))
 
+
+
+BURG_COLLISIONS = os.path.join(S["game_dir"] or "", "map", "m10_01_00_00", "h10_01_00_00.hkxbhd")
+
+
+@unittest.skipUnless(S["game_dir"] and os.path.exists(BURG_COLLISIONS), "Undead Burg collision files not found")
+class TestCollisions(unittest.TestCase):
+    def test_hkx_reader(self):
+        from firekeeper.formats import hkx
+        collisions = hkx.map_collisions(os.path.dirname(BURG_COLLISIONS))
+        self.assertGreater(len(collisions), 100)
+        meshes = collisions["h1000B1"]          # an Undead Parish collision (MSB part h1000B1, offset ~0)
+        self.assertTrue(meshes)
+        for vertices, triangles in meshes:
+            self.assertTrue(triangles)
+            self.assertTrue(all(max(t) < len(vertices) for t in triangles))
+        points = [v for vertices, _ in meshes for v in vertices]
+        lo = [min(p[k] for p in points) for k in range(3)]
+        hi = [max(p[k] for p in points) for k in range(3)]
+        # Its shape sits by the Burg / Parish transition, in the shared world space.
+        self.assertTrue(10 < lo[0] < hi[0] < 36 and 5 < lo[1] < hi[1] < 20 and -35 < lo[2] < hi[2] < -10)
+
+    def test_entrances_from_collisions(self):
+        import math
+        from pathlib import Path
+        from firekeeper import compass
+        markers = compass.collision_entrances(compass.GameData(Path(S["game_dir"])))
+        self.assertGreater(len(markers), 60)
+        names = [n for _, n, *_ in markers]
+        # Areas the approximate method could not place.
+        for area in ("Anor Londo", "The Great Hollow", "Oolacile Township", "Royal Wood"):
+            self.assertTrue(any(n.startswith(area + " (from ") for n in names), area)
+
+        def near(name, spot, metres):
+            return any(n == name and math.dist(p, spot) < metres for _, n, _, p in markers)
+        self.assertTrue(near("Undead Parish (from Undead Burg)", (12, 5, -34), 15))
+        self.assertTrue(near("Demon Ruins (from Quelaag's Domain)", (130, -245, 130), 15))
+        # Maps that overlap in space without being loaded together don't make entrances.
+        self.assertFalse(any(n.startswith("Kiln of the First Flame (from Tomb") for n in names))

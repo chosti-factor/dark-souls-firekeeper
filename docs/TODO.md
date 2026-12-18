@@ -62,7 +62,7 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | Walk past a corpse with an item, an NPC, a fog gate | Each icon sits on the thing; its name shows when you face it | (nothing) |
 | Pick up an item | Its marker STAYS for now (hiding collected items needs the game's pickup flags: next build) | (nothing) |
 | Pin list: LB / RB through the pages | Quest Objectives (empty), Bonfires, Bosses / fog gates, NPCs and merchants, Area entrances, Items; nearest first | `Pinned <name>` |
-| Area entrances | Approximate spots near where one area meets another; tell me which are badly off | (nothing) |
+| Area entrances | Where the area-name banner should appear when walking from one area to another (from the collision shapes); tell me which are off or missing | (nothing) |
 | Stand near a bonfire with another one far above or below on the same bearing | The near one large and bright, the far one small and dim | (nothing) |
 | Settings: untick Items, or lower "Most markers shown (per kind)" | Items disappear / fewer per kind | (nothing) |
 | From 2d: loading screen | Compass hidden until you move or turn the camera | `Load began`, `Load ended`, `Loading-flag candidates` |
@@ -73,7 +73,8 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
    getItemFlagId, e.g. 51010000, read from the game's event flags in memory) and killed bosses;
    better area entrances. User: "could there be more than the 16 you found?" Options A (widen, ~45-50,
    approximate), B (read the Havok collision shapes, near exact, fresh session), C (learn in game).
-   User: "A now, B fresh session". A done (40 entrances); B runs in its own session.
+   User: "A now, B fresh session". A done (40 entrances); B done: 98 entrances from the Havok collision
+   shapes (firekeeper/formats/hkx.py), A kept as the fallback.
 2. Quest Objectives in route order, in our own words, ticked from the game's event flags
    (boss killed, bell rung) where known.
 3. A "Compass" page in Firekeeper that writes the marker file (today: the command line only).

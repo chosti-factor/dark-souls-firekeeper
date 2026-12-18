@@ -245,8 +245,197 @@ def items(data: GameData) -> list:
     return out
 
 
+# Collision-based entrances (exact version). Collision parts (type 5): type data byte 0 is the hit filter,
+# 8 on normal ground (others: kill planes, camera and enemy-only walls...). A collision without a place name
+# belongs to its map's default area, whose Place_name id is the map number x 10 (m10_01 -> 1010 Undead Burg,
+# m15_01 -> 1510 Anor Londo; every DSR map has one).
+HIT_FILTER_GROUND = 8
+FLOOR_NORMAL_Y = 0.5    # floor triangles: |normal y| >= 0.5. Two areas meet where their floors touch, or where
+                        # one's walls stand on the other's (ladder shafts: Darkroot Basin -> Valley of Drakes),
+                        # the latter only for two areas whose floors never touch (inside towers and the Great
+                        # Hollow's trunk they made extra markers). Walls side by side or a floor against a wall
+                        # don't count.
+CONTACT_STEP = 1.0      # metres between sample points on the ground surfaces (and the contact grid's cell size)
+CONTACT_REACH = 1.0     # two areas' ground within this distance = they meet
+COARSE_CELL = 8.0       # first pass: only sample triangles in 8 m cells where two areas could meet
+CLUSTER_CELL = 5.0      # contacts of one pair are grouped through 5 m cells two apart (~15 m)
+MIN_CONTACTS = 3        # fewer contact points than this = a stray touch, not a way through
+
+
+def map_default_place(map_id: str) -> int:
+    return int(map_id[1:3] + map_id[5] + "0")
+
+
+def map_links(data: GameData) -> set:
+    """Pairs of maps the game loads together: connect-collision parts (type 11) name the other map in
+    type data bytes 4-5 (area, block). Maps that don't link overlap in space without meeting (the Kiln
+    sits where the Tomb of the Giants is; Tomb and Quelaag's Domain cross)."""
+    links = set()
+    for map_id, (parts, _) in data.maps.items():
+        for part in parts:
+            if part.type == 11 and len(part.type_raw) >= 6:
+                other = f"m{part.type_raw[4]:02d}_{part.type_raw[5]:02d}"
+                links.add(frozenset((map_id, other)))
+    return links
+
+
+def _rotate(v, rotation):
+    """MSB rotation in degrees (x, y, z). Only y rotations occur on DSR collisions (180 and one -90 copy)."""
+    rx, ry, rz = (math.radians(a) for a in rotation)
+    x, y, z = v
+    if rx:
+        y, z = y * math.cos(rx) - z * math.sin(rx), y * math.sin(rx) + z * math.cos(rx)
+    if rz:
+        x, y = x * math.cos(rz) - y * math.sin(rz), x * math.sin(rz) + y * math.cos(rz)
+    if ry:
+        x, z = x * math.cos(ry) + z * math.sin(ry), -x * math.sin(ry) + z * math.cos(ry)
+    return x, y, z
+
+
+def ground_surfaces(data: GameData) -> list:
+    """[(place id, map id, [(a, b, c, is_floor)])] in world space, ground-filter collisions only."""
+    from .formats import hkx
+    out = []
+    for map_id, (parts, _) in data.maps.items():
+        folder = data.game / "map" / f"{map_id}_00_00"
+        if not folder.is_dir():
+            continue
+        collisions = hkx.map_collisions(folder)
+        for part in parts:
+            if part.type != 5 or not part.type_raw or part.type_raw[0] != HIT_FILTER_GROUND:
+                continue
+            place = part.place_name() or map_default_place(map_id)
+            if not data.text("Place_name", place) or part.model not in collisions:
+                continue
+            rotated = any(part.rotation)
+            tris = []
+            for vertices, triangles in collisions[part.model]:
+                world = [tuple(c + o for c, o in zip(_rotate(v, part.rotation) if rotated else v, part.position))
+                         for v in vertices]
+                for i, j, k in triangles:
+                    a, b, c = world[i], world[j], world[k]
+                    u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+                    w = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+                    nx, ny, nz = u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]
+                    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+                    if length:
+                        tris.append((a, b, c, abs(ny) >= FLOOR_NORMAL_Y * length))
+            if tris:
+                out.append((place, map_id, tris))
+    return out
+
+
+def _cells(lo, hi, size):
+    return [(x, y, z) for x in range(math.floor(lo[0] / size), math.floor(hi[0] / size) + 1)
+            for y in range(math.floor(lo[1] / size), math.floor(hi[1] / size) + 1)
+            for z in range(math.floor(lo[2] / size), math.floor(hi[2] / size) + 1)]
+
+
 def entrances(data: GameData) -> list:
-    """Area entrances, APPROXIMATE: collision parts carry the area-name id but their shapes are in
+    """Area entrances from the collision shapes, or the approximate method if they can't be read."""
+    try:
+        found = collision_entrances(data)
+    except (OSError, ValueError, KeyError, IndexError, struct.error):
+        found = []
+    return found or approximate_entrances(data)
+
+
+def collision_entrances(data: GameData) -> list:
+    """Where the collisions of two different areas meet (within CONTACT_REACH; see FLOOR_NORMAL_Y), in the
+    same map or in two maps the game loads together. One marker per stretch of contact (~15 m), on the side of the area
+    being entered, named "<Area> (from <Other area>)"."""
+    surfaces = ground_surfaces(data)
+    links = map_links(data)
+    names = {place: data.text("Place_name", place) for place, _, _ in surfaces}
+
+    def meet(a, b):   # a, b = (place, map)
+        return names[a[0]] != names[b[0]] and (a[1] == b[1] or frozenset((a[1], b[1])) in links)
+
+    def touch(sa, sb):   # samples (point, is_floor, triangle bottom y, triangle top y)
+        if math.dist(sa[0], sb[0]) > CONTACT_REACH or sa[1] != sb[1]:
+            return False
+        return sa[1] or abs(sa[3] - sb[2]) <= CONTACT_REACH or abs(sb[3] - sa[2]) <= CONTACT_REACH
+
+    # Pass 1: coarse cells where two areas that can meet both have ground.
+    coarse: dict = {}
+    for place, map_id, tris in surfaces:
+        for a, b, c, _ in tris:
+            lo = [min(a[k], b[k], c[k]) - CONTACT_REACH for k in range(3)]
+            hi = [max(a[k], b[k], c[k]) + CONTACT_REACH for k in range(3)]
+            for cell in _cells(lo, hi, COARSE_CELL):
+                coarse.setdefault(cell, set()).add((place, map_id))
+    hot = {cell for cell, keys in coarse.items()
+           if len(keys) > 1 and any(meet(x, y) for x in keys for y in keys)}
+    # Pass 2: sample those triangles every CONTACT_STEP metres into a fine grid.
+    fine: dict = {}
+    for place, map_id, tris in surfaces:
+        key = (place, map_id)
+        for a, b, c, floor in tris:
+            lo = [min(a[k], b[k], c[k]) - CONTACT_REACH for k in range(3)]
+            hi = [max(a[k], b[k], c[k]) + CONTACT_REACH for k in range(3)]
+            if not any(cell in hot for cell in _cells(lo, hi, COARSE_CELL)):
+                continue
+            bottom, top = lo[1] + CONTACT_REACH, hi[1] - CONTACT_REACH
+            n = max(1, math.ceil(max(math.dist(a, b), math.dist(b, c), math.dist(a, c)) / CONTACT_STEP))
+            for i in range(n + 1):
+                for j in range(n + 1 - i):
+                    p = tuple(a[k] + (b[k] - a[k]) * i / n + (c[k] - a[k]) * j / n for k in range(3))
+                    cell = tuple(math.floor(v / CONTACT_STEP) for v in p)
+                    fine.setdefault(cell, {}).setdefault((key, floor), (p, floor, bottom, top))
+    # Contacts: points of two areas that can meet, within CONTACT_REACH.
+    reach = math.ceil(CONTACT_REACH / CONTACT_STEP)
+    offsets = [(dx, dy, dz) for dx in range(-reach, reach + 1) for dy in range(-reach, reach + 1)
+               for dz in range(-reach, reach + 1)]
+    contacts: dict = {}   # (from name, to name, by floor) -> {point on the 'to' side: map}
+    for cell, here in fine.items():
+        for dx, dy, dz in offsets:
+            there = fine.get((cell[0] + dx, cell[1] + dy, cell[2] + dz))
+            if not there:
+                continue
+            for (a, _), sa in here.items():
+                for (b, _), sb in there.items():
+                    if meet(a, b) and touch(sa, sb):
+                        contacts.setdefault((names[a[0]], names[b[0]], sa[1]), {})[sb[0]] = b[1]
+    out = []
+    for (src, dst, floor), points in sorted(contacts.items()):
+        if not floor and (src, dst, True) in contacts:
+            continue
+        for group in _clusters(list(points)):
+            if len(group) < MIN_CONTACTS:
+                continue
+            centre = [sum(p[k] for p in group) / len(group) for k in range(3)]
+            spot = min(group, key=lambda p: math.dist(p, centre))
+            out.append(("entrance", f"{dst} (from {src})", points[spot], spot))
+    return out
+
+
+def _clusters(points: list) -> list:
+    """Group points whose CLUSTER_CELL cells are within two cells of each other (~15 m)."""
+    cells: dict = {}
+    for p in points:
+        cells.setdefault(tuple(math.floor(v / CLUSTER_CELL) for v in p), []).append(p)
+    seen, groups = set(), []
+    for start in cells:
+        if start in seen:
+            continue
+        seen.add(start)
+        stack, group = [start], []
+        while stack:
+            cell = stack.pop()
+            group += cells[cell]
+            for dx in range(-2, 3):
+                for dy in range(-2, 3):
+                    for dz in range(-2, 3):
+                        nxt = (cell[0] + dx, cell[1] + dy, cell[2] + dz)
+                        if nxt in cells and nxt not in seen:
+                            seen.add(nxt)
+                            stack.append(nxt)
+        groups.append(group)
+    return groups
+
+
+def approximate_entrances(data: GameData) -> list:
+    """Fallback when the collision files can't be read. Area entrances, APPROXIMATE: collision parts carry the area-name id but their shapes are in
     separate Havok files, so each area is located by the parts standing on its collisions (objects,
     enemies, spawn points, dummies). For each pair of neighbouring areas, the entrance is put on the spot
     inside the area that is closest to the other area, within ENTRANCE_REACH (80 m; 40 m found only 16)."""
