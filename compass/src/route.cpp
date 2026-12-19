@@ -274,7 +274,7 @@ namespace route
 		return false;
 	}
 
-	bool follow(const Vec3 &p, float look_ahead, float &off_route, Vec3 &ahead)
+	bool follow(const Vec3 &p, float look_ahead, float &off_route, Vec3 &ahead, float *remaining)
 	{
 		if (g_points.size() < 2) return false;
 		// Nearest point on the line (flat distance; height must be within 6 m so stacked floors don't match).
@@ -290,6 +290,12 @@ namespace route
 			if (d < best) { best = d; seg = i; along = u; }
 		}
 		off_route = best;
+		if (remaining)
+		{
+			float r = dist(g_points[seg], g_points[seg + 1]) * (1.f - along);
+			for (size_t i = seg + 1; i + 1 < g_points.size(); ++i) r += dist(g_points[i], g_points[i + 1]);
+			*remaining = r;
+		}
 		// Walk look_ahead metres along the route from there.
 		float left = look_ahead;
 		Vec3 cur{ g_points[seg].x + (g_points[seg + 1].x - g_points[seg].x) * along, g_points[seg].y + (g_points[seg + 1].y - g_points[seg].y) * along,

@@ -16,7 +16,7 @@
 - **Merchants and blacksmiths** have their own kind (coin icon), page and switch, separate from other NPCs. Pages in the pin list switch with the D-pad left/right only. Markers show within 100 m, bosses and fog gates within 50 m (both adjustable).
 - **Area entrances from the game's collision shapes**: about 100 entrances, placed where two areas' ground meets, including Anor Londo, the Great Hollow and Oolacile.
 - Firekeeper reads files whose compressed data lacks the final checksum (some texture and text mods ship them).
-- **Route to your objective** (test build): a gold line on the minimap shows the way to the first pinned objective along the game's own walkable paths (lifts and ladders included), and a gold chevron under the compass bar points along it. It updates as you go. Turn it off in the add-on's settings.
+- **Route to your objective** (test build): a gold line on the minimap shows the way to the first pinned objective along the game's own walkable paths (lifts and ladders included), and a gold chevron under the compass bar points along it. It updates as you go. Turn it off in the add-on's settings. Pinned objectives unpin themselves once you reach them (within 2 m).
 - Firekeeper reads map layout (`.msb`) and text (`.fmg`) files, and writes the compass's marker list: `python -m firekeeper.compass "<game folder>"`. It also writes the route graph from the game's navigation meshes (`FirekeeperCompass-route.bin`).
 
 ## 0.1.0 (2026-12-16)

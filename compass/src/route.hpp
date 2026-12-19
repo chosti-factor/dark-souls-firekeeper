@@ -26,5 +26,6 @@ namespace route
 	const std::string &status();
 	// Distance (flat) from p to the route's line, and the point a little ahead along it (look_ahead
 	// metres past the nearest point), for the compass. False if there's no route.
-	bool follow(const Vec3 &p, float look_ahead, float &off_route, Vec3 &ahead);
+	// remaining (optional): metres left along the route from the nearest point.
+	bool follow(const Vec3 &p, float look_ahead, float &off_route, Vec3 &ahead, float *remaining = nullptr);
 }

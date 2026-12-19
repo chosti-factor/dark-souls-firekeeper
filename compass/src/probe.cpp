@@ -540,7 +540,7 @@ namespace
 
 	void run()
 	{
-		log("Firekeeper Compass test build 7 started (route to the first pinned objective)");
+		log("Firekeeper Compass test build 7b started (route; pins unpin within 2 m)");
 		if (!g_mod.init()) { log("Could not read the game exe's sections; stopping"); return; }
 		log("Game exe at %llX, image size %llX", g_mod.base, g_mod.image.hi - g_mod.image.lo);
 		HMODULE xi = LoadLibraryW(L"xinput1_4.dll");

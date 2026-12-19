@@ -594,8 +594,27 @@ namespace
 	double g_route_next = 0, g_route_next_log = 0;
 	std::string g_route_logged;
 
+	// Pins you reach unpin themselves: within 2 m in x, y and z alike (user, 2026-12-19; TODO "Test build 7b").
+	void unpin_reached()
+	{
+		Vec3 p;
+		if (g_pin_order.empty() || !probe::live_position(p)) return;
+		for (int i : std::vector<int>(g_pin_order))
+		{
+			const Vec3 &m = g_markers[i].pos;
+			if (std::fabs(m.x - p.x) <= 2.f && std::fabs(m.y - p.y) <= 2.f && std::fabs(m.z - p.z) <= 2.f)
+			{
+				char msg[240];
+				std::snprintf(msg, sizeof(msg), "Reached %s (dx %.1f, dy %.1f, dz %.1f): unpinning", g_markers[i].name.c_str(), m.x - p.x, m.y - p.y, m.z - p.z);
+				probe::note(msg);
+				toggle_pin(i);
+			}
+		}
+	}
+
 	void update_route()
 	{
+		unpin_reached();
 		if (!route::loaded()) return;
 		const double now = ImGui::GetTime();
 		if (route::update())
@@ -887,10 +906,12 @@ namespace
 			if (under > 1e8f) std::snprintf(floor_note, sizeof(floor_note), "no floor under you");
 			else std::snprintf(floor_note, sizeof(floor_note), "floor %.1f m under you", under);
 			char msg[400];
-			float off = -1; Vec3 ahead;
-			if (!route::follow(p, 10.f, off, ahead)) off = -1;
-			std::snprintf(msg, sizeof(msg), "Minimap: map %s, %d cells drawn + %d above, %s, %d markers, %s, route %d segments on the map (%.0f m to go by path, %.1f m off the line), %.2f ms",
-				minimap::map_name(g_mm_map), drawn, above, floor_note, markers, pin_note.c_str(), route_segments, route::length(), off, ms);
+			float off = -1, left = 0; Vec3 ahead;
+			char route_note[120] = "no route";
+			if (g_route_pin >= 0 && route::follow(p, 10.f, off, ahead, &left))
+				std::snprintf(route_note, sizeof(route_note), "route %d segments on the map (%.0f m left by path, %.1f m off the line)", route_segments, left, off);
+			std::snprintf(msg, sizeof(msg), "Minimap: map %s, %d cells drawn + %d above, %s, %d markers, %s, %s, %.2f ms",
+				minimap::map_name(g_mm_map), drawn, above, floor_note, markers, pin_note.c_str(), route_note, ms);
 			probe::note(msg);
 			g_mm_next_log = now + 10.0;
 		}
