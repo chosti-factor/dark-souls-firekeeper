@@ -767,66 +767,8 @@ namespace
 			g_last_sum, g_last_max, seen.size(), n, n ? found.c_str() : " (none: open the equipment screen itself next time)");
 	}
 
-	// ---------- absent-NPC probe (build 7d) ----------
-	// The game keeps absent NPCs loaded at their spots (7c: Frampt, Siegmeyer). To find the flag that tells
-	// them apart, each NPC's loaded character is written to a file twice, 30 s apart: the object's first
-	// 0x1000 bytes and 0x200 bytes behind each pointer in its first 0x400. Compared offline.
-	std::wstring g_base_w;
-	std::mutex g_dump_lock;
-	std::vector<std::pair<std::string, Vec3>> g_dump_spots;
-	int g_dump_round = 0;
-	double g_dump_next = 0;
-
-	void hex(std::ofstream &f, const unsigned char *b, size_t n)
-	{
-		static const char *d = "0123456789abcdef";
-		std::string line; line.reserve(n * 2 + 1);
-		for (size_t i = 0; i < n; ++i) { line += d[b[i] >> 4]; line += d[b[i] & 15]; }
-		f << line << "\n";
-	}
-
-	void dump_npcs(double t)
-	{
-		std::vector<std::pair<std::string, Vec3>> spots;
-		{ std::lock_guard l(g_dump_lock); spots = g_dump_spots; }
-		if (spots.empty() || g_dump_round >= 2 || t < g_dump_next || g_enemy_path < 0) return;
-		++g_dump_round; g_dump_next = t + 30;
-		wchar_t suffix[32]; std::swprintf(suffix, 32, L"-npcdump-%d.txt", g_dump_round);
-		std::ofstream f(g_base_w + suffix);
-		int found = 0;
-		std::string names;
-		for (const auto &[name, spot] : spots)
-		{
-			uintptr_t best = 0; float best_d = 1.5f;
-			for (uintptr_t e : g_enemies)
-			{
-				if (!is_character(e)) continue;
-				Vec3 q; if (!read_path(e, g_pos_cands[g_enemy_path].path, g_pos_cands[g_enemy_path].off, q)) continue;
-				const float dx = q.x - spot.x, dy = q.y - spot.y, dz = q.z - spot.z, d = std::sqrt(dx * dx + dy * dy + dz * dz);
-				if (d < best_d) { best_d = d; best = e; }
-			}
-			if (!best) continue;
-			std::vector<unsigned char> obj(0x1000);
-			if (!mem::copy(best, obj.data(), obj.size())) continue;
-			++found; names += " " + name + ";";
-			char head[300]; std::snprintf(head, sizeof(head), "NPC\t%s\t%.1f %.1f %.1f\t%llx\t%.2f m\n", name.c_str(), spot.x, spot.y, spot.z, (unsigned long long)best, best_d);
-			f << head << "OBJ\t"; hex(f, obj.data(), obj.size());
-			for (size_t o = 0; o < 0x400; o += 8)
-			{
-				uintptr_t ptr; std::memcpy(&ptr, &obj[o], 8);
-				unsigned char sub[0x200];
-				if (!mem::plausible_ptr(ptr) || !mem::copy(ptr, sub, sizeof(sub))) continue;
-				char tag[32]; std::snprintf(tag, sizeof(tag), "P\t%zx\t", o);
-				f << tag; hex(f, sub, sizeof(sub));
-			}
-		}
-		logf("NPC dump %d: %d of %zu NPC spots matched a loaded character, written to FirekeeperCompass-npcdump-%d.txt:%s",
-			g_dump_round, found, spots.size(), g_dump_round, names.c_str());
-	}
-
 	void update_live(double t)
 	{
-		dump_npcs(t);
 		equip_load_probe();
 		{ static bool probed = false; if (!probed && g_pos_learnt && !g_enemies.empty()) { navmesh_probe(); probed = true; } }
 		learn_position_path();
@@ -851,7 +793,11 @@ namespace
 				Vec3 q; bool ok = read_path(e, g_pos_cands[g_enemy_path].path, g_pos_cands[g_enemy_path].off, q);
 				if ((!ok || (minimap::loaded() && !on_floor(q))))
 					for (const PosPath &c : g_pos_cands) { Vec3 r; if (read_path(e, c.path, c.off, r) && on_floor(r)) { q = r; ok = true; break; } }
-				if (ok) { live.xyz.push_back(q.x); live.xyz.push_back(q.y); live.xyz.push_back(q.z); }
+				if (ok)
+				{
+					int state = 0; mem::read(e + 0x26C, state);
+					live.xyz.push_back(q.x); live.xyz.push_back(q.y); live.xyz.push_back(q.z); live.state.push_back(state);
+				}
 			}
 		std::lock_guard l(g_live_lock); g_live = std::move(live);
 	}
@@ -991,18 +937,11 @@ namespace character
 	{
 		if (g_running.exchange(true)) return;
 		load_tables(base);
-		g_base_w = base;
 		std::thread(run).detach();
 	}
 	void stop() { g_running = false; }
 	View view() { std::lock_guard l(g_lock); return g_view; }
 	Live live_characters() { std::lock_guard l(g_live_lock); return g_live; }
-
-	void dump_npc_spots(const std::vector<std::pair<std::string, Vec3>> &spots)
-	{
-		std::lock_guard l(g_dump_lock);
-		if (g_dump_spots.empty()) g_dump_spots = spots;
-	}
 
 	void look_for(const std::string &name, const Vec3 &spot)
 	{

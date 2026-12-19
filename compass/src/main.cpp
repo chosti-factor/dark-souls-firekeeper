@@ -305,6 +305,8 @@ namespace
 
 	struct Shown { int i; float r, dist, dy; bool in_view; };
 
+	bool npc_there(const character::Live &live, const Vec3 &spot, float &nearest2, int &state);
+
 	void draw_compass(const ProbeView &v)
 	{
 		ImGuiIO &io = ImGui::GetIO();
@@ -394,13 +396,8 @@ namespace
 				// who has left. Shown only where a loaded character stands within 5 m (pins always show).
 				if (!m.pinned && g_npc_seen_any && (m.kind == "npc" || m.kind == "merchant"))
 				{
-					bool there = false;
-					for (size_t k = 0; k + 2 < live.xyz.size() && !there; k += 3)
-					{
-						const float ex = live.xyz[k] - m.pos.x, ey = live.xyz[k + 1] - m.pos.y, ez = live.xyz[k + 2] - m.pos.z;
-						there = ex * ex + ey * ey + ez * ez < 25.f;
-					}
-					if (!there) continue;
+					float near2; int state;
+					if (!npc_there(live, m.pos, near2, state)) continue;
 				}
 				shown.push_back({ i, r, dist, dy, in_view });
 			}
@@ -522,44 +519,48 @@ namespace
 	// character list missed Andre, so every spot read empty). Until then NPC markers all show, none dimmed.
 	std::set<std::string> g_npc_looked; // deep searches asked for (once per NPC a session)
 
+	// An NPC is there when a loaded character stands within 5 m of the spot AND its EnemyIns +0x26C is -1
+	// (7d dumps: 1 for the absent ones the game keeps loaded at their spots). nearest2: squared distance
+	// to the nearest character; state: its +0x26C.
+	bool npc_there(const character::Live &live, const Vec3 &spot, float &nearest2, int &state)
+	{
+		nearest2 = 1e9f; state = 0;
+		bool there = false;
+		for (size_t q = 0, i = 0; q + 2 < live.xyz.size(); q += 3, ++i)
+		{
+			const float ex = live.xyz[q] - spot.x, ey = live.xyz[q + 1] - spot.y, ez = live.xyz[q + 2] - spot.z, d = ex * ex + ey * ey + ez * ez;
+			const int st = i < live.state.size() ? live.state[i] : 0;
+			if (d < 25.f && st == -1) there = true;
+			if (d < nearest2) { nearest2 = d; if (!there) state = st; }
+		}
+		if (there) state = -1;
+		return there;
+	}
+
 	void update_npc_presence()
 	{
 		if (g_npc_here.size() != g_markers.size()) g_npc_here.assign(g_markers.size(), -1);
 		Vec3 p; if (!probe::live_position(p)) return;
 		const character::Live live = character::live_characters();
 		if (!live.ready) return;
-		{
-			static bool asked = false; // build 7d probe: every NPC spot, dumped by the character thread
-			if (!asked)
-			{
-				std::vector<std::pair<std::string, Vec3>> spots;
-				for (const Marker &m : g_markers) if (m.kind == "npc" || m.kind == "merchant") spots.push_back({ m.name, m.pos });
-				character::dump_npc_spots(spots);
-				asked = true;
-			}
-		}
 		for (int i = 0; i < int(g_markers.size()); ++i)
 		{
 			const Marker &m = g_markers[i];
 			if (m.kind != "npc" && m.kind != "merchant") continue;
 			const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
 			if (dx * dx + dy * dy + dz * dz > NPC_JUDGE_RANGE * NPC_JUDGE_RANGE) continue;
-			float nearest = 1e9f;
-			for (size_t q = 0; q + 2 < live.xyz.size(); q += 3)
-			{
-				const float ex = live.xyz[q] - m.pos.x, ey = live.xyz[q + 1] - m.pos.y, ez = live.xyz[q + 2] - m.pos.z;
-				nearest = std::min(nearest, ex * ex + ey * ey + ez * ez);
-			}
-			const int8_t here = nearest < 25.f ? 1 : 0;
+			float nearest; int state;
+			const int8_t here = npc_there(live, m.pos, nearest, state) ? 1 : 0;
 			if (here) g_npc_seen_any = true;
 			// Standing within 8 m of a spot where nobody was found: ask for a deep search (logged).
-			if (!here && dx * dx + dy * dy + dz * dz < 64.f && g_npc_looked.insert(m.name).second)
+			if (nearest >= 25.f && dx * dx + dy * dy + dz * dz < 64.f && g_npc_looked.insert(m.name).second)
 				character::look_for(m.name, m.pos);
 			if (here != g_npc_here[i])
 			{
-				char msg[240];
-				std::snprintf(msg, sizeof(msg), "NPC %s: %s (%s, %s at %.1f %.1f %.1f), nearest loaded character %.1f m, %zu loaded",
-					here ? "here" : "spot empty", m.name.c_str(), m.kind.c_str(), m.map.c_str(), m.pos.x, m.pos.y, m.pos.z, std::sqrt(nearest), live.xyz.size() / 3);
+				char msg[300];
+				std::snprintf(msg, sizeof(msg), "NPC %s: %s (%s, %s at %.1f %.1f %.1f), nearest loaded character %.1f m with +0x26C = %d, %zu loaded, you %.0f m away",
+					here ? "here" : "not here", m.name.c_str(), m.kind.c_str(), m.map.c_str(), m.pos.x, m.pos.y, m.pos.z, std::sqrt(nearest), state, live.xyz.size() / 3,
+					std::sqrt(dx * dx + dy * dy + dz * dz));
 				probe::note(msg);
 				g_npc_here[i] = here;
 			}
@@ -623,6 +624,39 @@ namespace
 		}
 	}
 
+	// "Stuck" note (7e): the distance left along the route hasn't dropped 5 m below its best for 60 s while
+	// you walked 30 m or more: likely a passage the game keeps shut (7d: the Firelink Altar). Logged once.
+	float g_stuck_best = 1e9f, g_stuck_walked = 0;
+	double g_stuck_since = 0;
+	bool g_stuck_logged = false;
+	Vec3 g_stuck_last{};
+
+	void watch_stuck(const Vec3 &p, double now, bool reset)
+	{
+		float off, left; Vec3 ahead;
+		if (reset || !route::follow(p, 10.f, off, ahead, &left)) { g_stuck_best = 1e9f; g_stuck_walked = 0; g_stuck_since = now; g_stuck_logged = false; g_stuck_last = p; return; }
+		const float sx = p.x - g_stuck_last.x, sz = p.z - g_stuck_last.z, step = std::sqrt(sx * sx + sz * sz);
+		if (step < 20.f) g_stuck_walked += step; // not a warp
+		g_stuck_last = p;
+		if (left < g_stuck_best - 5.f) { g_stuck_best = left; g_stuck_walked = 0; g_stuck_since = now; g_stuck_logged = false; return; }
+		if (!g_stuck_logged && now - g_stuck_since >= 60.0 && g_stuck_walked >= 30.f)
+		{
+			const std::vector<Vec3> &pts = route::points();
+			std::string next;
+			for (size_t i = 1, n = 0; i < pts.size() && n < 4; ++i)
+			{
+				const float dx = pts[i].x - p.x, dz = pts[i].z - p.z;
+				if (dx * dx + dz * dz < 4.f) continue;
+				char b[48]; std::snprintf(b, sizeof(b), " (%.1f, %.1f, %.1f)", pts[i].x, pts[i].y, pts[i].z); next += b; ++n;
+			}
+			char msg[400];
+			std::snprintf(msg, sizeof(msg), "Route: stuck? %.0f m left (best %.0f m) for %.0f s while you walked %.0f m; you at (%.1f, %.1f, %.1f), %.1f m off the line; next bends:%s",
+				left, g_stuck_best, now - g_stuck_since, g_stuck_walked, p.x, p.y, p.z, off, next.c_str());
+			probe::note(msg);
+			g_stuck_logged = true;
+		}
+	}
+
 	void update_route()
 	{
 		unpin_reached();
@@ -640,6 +674,10 @@ namespace
 		float off = 1e9f; Vec3 ahead;
 		const bool have = route::follow(p, 10.f, off, ahead);
 		const bool changed = pin != g_route_pin;
+		{
+			static double next_watch = 0;
+			if (changed || now >= next_watch) { watch_stuck(p, now, changed); next_watch = now + 1.0; }
+		}
 		if (route::searching() && !changed) return;
 		if (changed || now >= g_route_next || (have && off > 4.f && now >= g_route_next - 4.0))
 		{
@@ -825,13 +863,8 @@ namespace
 			if (m.kind == "item" && dx * dx + dy * dy + dz * dz > g_item_range * g_item_range) continue;
 			if (m.kind == "npc" || m.kind == "merchant")
 			{
-				bool there = false;
-				for (size_t q = 0; q + 2 < live.xyz.size() && !there; q += 3)
-				{
-					const float ex = live.xyz[q] - m.pos.x, ey = live.xyz[q + 1] - m.pos.y, ez = live.xyz[q + 2] - m.pos.z;
-					there = ex * ex + ey * ey + ez * ez < 25.f;
-				}
-				if (!there) continue;
+				float near2; int state;
+				if (!npc_there(live, m.pos, near2, state)) continue;
 			}
 			const ImVec2 at = to_screen(dx, dz);
 			const float a = (std::fabs(dy) > 8.f ? 0.5f : 1.f) * op;
