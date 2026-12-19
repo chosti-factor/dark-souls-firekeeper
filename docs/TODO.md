@@ -53,6 +53,9 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   Skyrim minimap mods for inspiration). Build 4e: kind "merchant" (Merchants and blacksmiths, coin icon)
   = NPCs matching a ShopLineupParam owner; LB/RB no longer switch pages. Waiting: names of NPC icons where
   nobody stands. Minimap: estimate given, waiting for a go.
+  And (user): "also, change the distance to 100m vs 120m, and for bosses, 50m". Done in 4e: marker range
+  100 m, bosses and fog gates (same kind) 50 m; new settings keys MarkerRange/BossRange (the old saved
+  Range=120 is ignored).
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only

@@ -13,7 +13,7 @@
 - **Character panel** next to the pin list (Back): your character's name, the area you're in, equip load and active effects (rings, spells, items). Test build: it searches the game's memory and logs what it finds.
 - Fewer icons: at most 6 on the bar (2 of each kind, items only within 40 m); people icons only where someone is actually standing.
 - Show or hide a kind of marker from the pin list with Y (H on the keyboard).
-- **Merchants and blacksmiths** have their own kind (coin icon), page and switch, separate from other NPCs. Pages in the pin list switch with the D-pad left/right only.
+- **Merchants and blacksmiths** have their own kind (coin icon), page and switch, separate from other NPCs. Pages in the pin list switch with the D-pad left/right only. Markers show within 100 m, bosses and fog gates within 50 m (both adjustable).
 - **Area entrances from the game's collision shapes**: about 100 entrances, placed where two areas' ground meets, including Anor Londo, the Great Hollow and Oolacile.
 - Firekeeper reads files whose compressed data lacks the final checksum (some texture and text mods ship them).
 - Firekeeper reads map layout (`.msb`) and text (`.fmg`) files, and writes the compass's marker list: `python -m firekeeper.compass "<game folder>"`.

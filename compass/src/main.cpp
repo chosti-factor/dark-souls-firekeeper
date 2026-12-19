@@ -35,7 +35,8 @@ namespace
 
 	// Settings (saved in ReShade.ini, section [FirekeeperCompass]).
 	bool g_show_bar = true, g_show_debug = false, g_show_objectives = true, g_show_far_grey = false, g_hide_in_menus = true, g_show_character = true;
-	float g_max_distance = 120.f;
+	float g_max_distance = 100.f; // user: 100 m (was 120)
+	float g_boss_range = 50.f;    // user: bosses (and fog gates, same kind) within 50 m
 	int g_max_markers = 6, g_max_per_kind = 2; // total on the bar, and per kind
 	float g_item_range = 40.f; // items are many: shown only this close
 
@@ -306,6 +307,7 @@ namespace
 				const bool in_view = std::fabs(r) <= span * 0.5f;
 				if (!m.pinned && (!in_view || (dist > g_max_distance && !g_show_far_grey))) continue;
 				if (!m.pinned && m.kind == "item" && dist > g_item_range) continue;
+				if (!m.pinned && m.kind == "boss" && dist > g_boss_range) continue;
 				// NPC markers stand where an NPC can appear; many are for later in the story or for someone
 				// who has left. Shown only where a loaded character stands within 5 m (pins always show).
 				if (!m.pinned && (m.kind == "npc" || m.kind == "merchant"))
@@ -605,7 +607,8 @@ namespace
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowCharacter", g_show_character);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
 		reshade::get_config_value(rt, "FirekeeperCompass", "HideInMenus", g_hide_in_menus);
-		reshade::get_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
+		reshade::get_config_value(rt, "FirekeeperCompass", "MarkerRange", g_max_distance);
+		reshade::get_config_value(rt, "FirekeeperCompass", "BossRange", g_boss_range);
 		reshade::get_config_value(rt, "FirekeeperCompass", "MaxMarkersTotal", g_max_markers);
 		reshade::get_config_value(rt, "FirekeeperCompass", "MaxPerKind", g_max_per_kind);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ItemRange", g_item_range);
@@ -620,7 +623,8 @@ namespace
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowCharacter", g_show_character);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowFarGrey", g_show_far_grey);
 		reshade::set_config_value(rt, "FirekeeperCompass", "HideInMenus", g_hide_in_menus);
-		reshade::set_config_value(rt, "FirekeeperCompass", "Range", g_max_distance);
+		reshade::set_config_value(rt, "FirekeeperCompass", "MarkerRange", g_max_distance);
+		reshade::set_config_value(rt, "FirekeeperCompass", "BossRange", g_boss_range);
 		reshade::set_config_value(rt, "FirekeeperCompass", "MaxMarkersTotal", g_max_markers);
 		reshade::set_config_value(rt, "FirekeeperCompass", "MaxPerKind", g_max_per_kind);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ItemRange", g_item_range);
@@ -669,6 +673,7 @@ namespace
 		changed |= ImGui::SliderInt("Most markers shown (in all)", &g_max_markers, 1, 20, "%d", 0);
 		changed |= ImGui::SliderInt("Most markers of one kind", &g_max_per_kind, 1, 10, "%d", 0);
 		changed |= ImGui::SliderFloat("Item range (m)", &g_item_range, 10.f, 200.f, "%.0f", 0);
+		changed |= ImGui::SliderFloat("Boss and fog gate range (m)", &g_boss_range, 10.f, 300.f, "%.0f", 0);
 		changed |= ImGui::Checkbox("Show farther markers as small grey icons", &g_show_far_grey);
 		changed |= ImGui::Checkbox("Hide while a game menu is open", &g_hide_in_menus);
 		changed |= ImGui::Checkbox("Show test info under the bar", &g_show_debug);
