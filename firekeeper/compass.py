@@ -219,6 +219,35 @@ def npcs(data: GameData) -> list:
     return out
 
 
+def sellers(data: GameData) -> set:
+    """Everyone with a shop: ShopLineupParam row names start with "[<owner>]" (DSMapStudio
+    names, e.g. "[Undead Merchant - Male] Humanity", "[Giant Blacksmith] ..."). Blacksmiths sell too."""
+    import re
+    from .formats import bnd3, param as _param
+    words = set()
+    for f in bnd3.BND3.read(_read_dcx(data.game / "param" / "GameParam" / "GameParam.parambnd.dcx")).files:
+        if f.name.split("\\")[-1].split(".")[0] != "ShopLineupParam":
+            continue
+        for row in _param.Param.read(f.data).rows:
+            m = re.match(r"\[([^\]]+)\]", (row.name or "").strip())
+            if m and m.group(1) != "Attunement":
+                words.add(m.group(1).split(" - ")[0])
+    return words
+
+
+def split_merchants(data: GameData, npc_markers: list) -> list:
+    """NPCs whose name holds a shop owner's first word ("Andre of Astora" ~ "[Andre]", "Blacksmith Rickert"
+    ~ "[Rickert of Vinheim]", "Giant" ~ "[Giant Blacksmith]") become kind "merchant"."""
+    owners = sellers(data)
+    generic = {"Undead", "Crestfallen", "Giant", "Knight", "Lady"}   # first words several people share
+
+    def sells(name: str) -> bool:
+        base = name.split(" - ")[0]
+        return any(o in base or base in o or (o.split()[0] not in generic and o.split()[0] in base.split())
+                   for o in owners)
+    return [("merchant" if sells(name) else kind, name, m, pos) for kind, name, m, pos in npc_markers]
+
+
 def items(data: GameData) -> list:
     """Item pickups: treasure events (type 4) on a corpse or chest part, named from their item lots."""
     lots, dfn = data.params.get("ItemLotParam", (None, None))
@@ -465,7 +494,7 @@ def approximate_entrances(data: GameData) -> list:
 def all_markers(game: Path) -> list:
     data = GameData(game)
     boss = bosses(data)
-    return bonfires(game) + boss + fog_gates(data, boss) + npcs(data) + items(data) + entrances(data)
+    return bonfires(game) + boss + fog_gates(data, boss) + split_merchants(data, npcs(data)) + items(data) + entrances(data)
 
 
 def write_markers(game: Path, target: Path) -> int:

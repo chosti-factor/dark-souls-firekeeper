@@ -188,7 +188,8 @@ class TestCompassMarkers(unittest.TestCase):
         from firekeeper import compass
         markers = compass.all_markers(__import__("pathlib").Path(S["game_dir"]))
         kinds = {k for k, *_ in markers}
-        self.assertTrue({"bonfire", "boss", "npc", "item", "entrance"} <= kinds)
+        self.assertTrue({"bonfire", "boss", "npc", "merchant", "item", "entrance"} <= kinds)
+        self.assertIn(("merchant", "Andre of Astora"), {(k, n) for k, n, *_ in markers})
         names = {n for _, n, *_ in markers}
         # Boss bars come from the map scripts, NPC names from NpcParam, items from ItemLotParam.
         self.assertIn("Bell Gargoyle", names)

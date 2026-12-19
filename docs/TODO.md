@@ -45,6 +45,14 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   within 40 m; NPC icons only where a loaded character stands within 5 m; character panel only with the
   pin list open, left of it, without the position line; Y (H on the keyboard) shows/hides the page's kind
   (A stays pin/unpin).
+- After 4c (user, 2026-12-19): "icon count much better, person icons still show some missing npcs. i think we
+  should have a separate tag for merchant nps/blaksmiths. i'll also take names on the next run of the
+  missing npcs so youhave something to work with. the objection selection window doesn't need the rb and
+  lb to navigate pages, it already has the dpad left/right to navigate and it feels good. also, how that
+  you know havok collision, how much work would it be to draw a minipap to the obejctive?" (with three
+  Skyrim minimap mods for inspiration). Build 4e: kind "merchant" (Merchants and blacksmiths, coin icon)
+  = NPCs matching a ShopLineupParam owner; LB/RB no longer switch pages. Waiting: names of NPC icons where
+  nobody stands. Minimap: estimate given, waiting for a go.
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
@@ -75,6 +83,7 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 4b | Armour found with upgrade levels; maximum load = (40 + Endurance) x rings, marked "*"; deeper search for the effect list. Tested by the user (observations 1-4 above). |
 | 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Log: character positions and the effect list found; weapons missing from the load sum (id clash); effects flickered. No visual verdict yet. |
 | 4d | Load sum includes weapons (ids keyed by kind); effect list walked from its own node (no flicker). Not yet tested. |
+| 4e | Merchants and blacksmiths as their own kind (coin icon, own page and switch); pages only with D-pad left/right. 4c seen: icon count "much better"; some person icons still where nobody is. |
 
 ## Test build 4c: what to try, what the log should say
 

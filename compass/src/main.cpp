@@ -42,7 +42,7 @@ namespace
 	struct Kind { const char *id; const char *label; bool shown; };
 	// The pin list's pages, in order. Quest Objectives (route steps from walkthroughs, in our own words)
 	// is first, so the list opens on it the first time in a session; after that it reopens on the last page.
-	Kind g_kinds[] = { { "quest", "Quest Objectives", true }, { "bonfire", "Bonfires", true }, { "boss", "Bosses / fog gates", true }, { "npc", "NPCs and merchants", true },
+	Kind g_kinds[] = { { "quest", "Quest Objectives", true }, { "bonfire", "Bonfires", true }, { "boss", "Bosses / fog gates", true }, { "npc", "NPCs", true }, { "merchant", "Merchants and blacksmiths", true },
 		{ "entrance", "Area entrances (approximate)", true }, { "item", "Items", true } };
 	Kind *kind_of(const std::string &id) { for (Kind &k : g_kinds) if (id == k.id) return &k; return nullptr; }
 
@@ -213,6 +213,14 @@ namespace
 			dl->AddRectFilled({ x - sz * 0.95f, y + sz * 0.15f }, { x + sz * 0.95f, y + sz * 1.0f }, outline, sz * 0.6f, ImDrawFlags_RoundCornersTop);
 			dl->AddRectFilled({ x - sz * 0.8f, y + sz * 0.25f }, { x + sz * 0.8f, y + sz * 0.95f }, c, sz * 0.5f, ImDrawFlags_RoundCornersTop);
 		}
+		else if (k == "merchant")
+		{
+			// a coin: copper disc with a darker ring
+			const ImU32 c = pick(225, 150, 70);
+			dl->AddCircleFilled({ x, y }, sz * 0.85f + 1.5f, outline);
+			dl->AddCircleFilled({ x, y }, sz * 0.85f, c);
+			dl->AddCircle({ x, y }, sz * 0.55f, grey ? col(110, 110, 110, a * 0.5f) : col(120, 70, 25, a), 0, 1.6f);
+		}
 		else if (k == "item")
 		{
 			// a glowing pickup, like the game's item sparkle
@@ -300,7 +308,7 @@ namespace
 				if (!m.pinned && m.kind == "item" && dist > g_item_range) continue;
 				// NPC markers stand where an NPC can appear; many are for later in the story or for someone
 				// who has left. Shown only where a loaded character stands within 5 m (pins always show).
-				if (!m.pinned && m.kind == "npc")
+				if (!m.pinned && (m.kind == "npc" || m.kind == "merchant"))
 				{
 					bool there = false;
 					for (size_t k = 0; k + 2 < live.xyz.size() && !there; k += 3)
@@ -515,8 +523,8 @@ namespace
 		const bool pick = (pad & input::kA) || key_pressed(VK_RETURN);
 		const bool close = (pad & input::kB) || key_pressed(VK_BACK);
 		const bool kind_switch = (pad & input::kY) || key_pressed('H'); // show / hide this kind on the compass
-		const bool prev_kind = (pad & (input::kLB | input::kLeft)) || key_pressed(VK_LEFT);
-		const bool next_kind = (pad & (input::kRB | input::kRight)) || key_pressed(VK_RIGHT);
+		const bool prev_kind = (pad & input::kLeft) || key_pressed(VK_LEFT);
+		const bool next_kind = (pad & input::kRight) || key_pressed(VK_RIGHT);
 		if (!g_menu) { if (toggle) set_menu(true); return; }
 		if (toggle || close) { set_menu(false); return; }
 		const int kinds = int(std::size(g_kinds));
@@ -562,7 +570,7 @@ namespace
 		{
 			text(dl, fs, x0 + 18.f * s, y, col(180, 170, 150, 0.9f), "None yet (coming in a later build)");
 			if (std::strcmp(g_kinds[g_menu_kind].id, "quest") == 0)
-				text(dl, fs * 0.9f, x0 + 18.f * s, y + row, col(160, 150, 130, 0.9f), "LB / RB: other pages (Bonfires, ...)");
+				text(dl, fs * 0.9f, x0 + 18.f * s, y + row, col(160, 150, 130, 0.9f), "D-pad left / right: other pages (Bonfires, ...)");
 		}
 		if (g_menu_sel < g_menu_top) g_menu_top = g_menu_sel;
 		if (g_menu_sel >= g_menu_top + rows) g_menu_top = g_menu_sel - rows + 1;
@@ -582,8 +590,8 @@ namespace
 			}
 			y += row;
 		}
-		const char *hint = input::installed() ? "A: pin / unpin    Y: show / hide this kind    LB / RB: kind    B: close"
-			: "Enter: pin / unpin    H: show / hide this kind    Left / Right: kind    F7: close";
+		const char *hint = input::installed() ? "A: pin / unpin    Y: show / hide this kind    Left / Right: page    B: close"
+			: "Enter: pin / unpin    H: show / hide this kind    Left / Right: page    F7: close";
 		text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, col(190, 180, 160, 0.85f), hint);
 	}
 
