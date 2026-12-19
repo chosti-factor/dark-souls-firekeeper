@@ -184,8 +184,20 @@ Other files Firekeeper writes for the add-on:
   higher end kept). 660k cells, 1.6M floors, up to 33 floors in one cell, 7.4 MB, ~10 s to bake. Also the
   maps the game loads together (connect collisions), so overlapping maps that don't link (the Kiln over the
   Tomb) aren't drawn together. Measured.
-- `-effects.tsv`: every SpEffectParam row (851), with its icon and name; 94 have an icon (iconId ≥ 0:
-  rings, spells, items), and only those are shown.
+- `-effects.tsv`: every SpEffectParam row (851): id, icon, name, shown, what it does (the last two since
+  build 6; the add-on still reads the old 3-column file: shown = has an icon). Shown (105): an icon
+  (iconId ≥ 0: spells, items, most rings) or a ring gives it (EquipParamAccessory.refId; Havel's Ring and 9
+  other rings have no icon). Names of rings and items come from item.msgbnd. "What it does" comes from
+  the stat fields (`describe_effect`: maxHpRate, maxStaminaRate, equipWeightChangeRate, the four
+  AttackPowerRate / AttackRate, Diffence (flat) / DiffenceRate, the DamageCutRates, staminaRecoverChangeSpeed,
+  changeSuperArmorPoint, the regist*ChangeRates, soulRate, fallDamageRate, changeHpPoint per
+  motionInterval, conditionHp as "(HP under n%)"); rates read "+50%", "-50%" or "x3" (≥ 2). Where the fields
+  say nothing players know, or miss the point, a ring's own short description from the game
+  (Accessory_description) is used: White Seance "Grants additional attunement slots", Dusk Crown "Grants
+  extra magic castings, but halves HP" (fields alone: -50% max HP), Leo Ring "Boosts counter attacks of
+  thrust weapons" (fields alone: +40% physical damage). Checked offline against all 41 rings, measured.
+  Not shown: the merge's always-on 125000 (no name; it would read "x2 max HP, x3 damage, -95% damage
+  taken, x10 souls, -50% fall damage") and armour effects such as 6210.
 - `-equipment.tsv`: weapon, armour and ring weights (1610), keyed by kind and id.
 
 The add-on itself writes `FirekeeperCompass-pins.txt` (kind, map, name per pin) and keeps its settings in
@@ -294,8 +306,42 @@ shows only while the pin list is open, to its left (player).
 | Name | PlayerGameData + 0xA8 | Measured |
 | Area | Nearest floor in the area map, at the player's height. Offline spot checks: right (a Firelink-area bonfire point → Undead Parish, the Bell Gargoyle roof → Undead Parish, Ornstein & Smough → Anor Londo) | Measured |
 | Equip load | Sum of the equipped weights / (40 + Endurance at PlayerGameData + 0x50) × rings, marked `*`. Armour ids not in the table fall back to id − id % 100 (upgrades). Build 4a found no armour (upgraded ids); build 4c's sum (35.9) missed both weapons (id clash with armour), fixed in 4d by keying on kind + id (44.9) | Measured (build 4d); the test character is at ~71 %, heavy |
-| Effects | Effect-node walk (see Game memory); only effects with an icon are shown | Measured (build 4d) |
+| Effects | Effect-node walk (see Game memory). Build 6: one bullet per effect players know (an icon, or a ring gives it), "Name – what it does" (from `-effects.tsv`), wrapped under the name when too long; the panel grows down to fit them all (user, 2026-12-19). Worn rings are in the list (log: 2240 Ring of the Evil Eye, 2290 Blue Tearstone Ring) | Measured (build 4d); bullets not yet seen |
 | Position | Dropped (player: only useful to the code) | — |
+
+## Look and style (build 6)
+
+- **Choice (user, 2026-12-19):** the mockup's option C (Optimus Princeps headings + EB Garamond), then
+  option B fonts instead: "lets use option B for fonts (Cinzel and EB Garamod) since we're bundlign it with
+  our addons". So: Cinzel Regular for panel titles, N/E/S/W and the area name; EB Garamond Regular for all
+  other text. Both SIL OFL 1.1, so they may ship in the public repo and inside the add-on.
+- **Font files:** static TTFs from the fonts' own repos (the Google Fonts copies are variable fonts, and GDI's
+  handling of a private variable font wasn't worth the risk): `compass/fonts/Cinzel-Regular.ttf`
+  (github.com/NDISCOVER/Cinzel) and `EBGaramond-Regular.ttf` (github.com/octaviopardo/EBGaramond12), each
+  with its OFL.txt. Family names in the name table: "Cinzel", "EB Garamond". Embedded as RCDATA 101/102
+  (`compass/src/fonts.rc`): one file to install; the add-on grew to 1.24 MB. The release ships
+  `FirekeeperCompass-fonts-OFL.txt` (both licences) next to it.
+- **ReShade 6.9 can't take an add-on's fonts:** its ImGui (1.92.x, `IMGUI_VERSION_NUM` 19310, dynamic fonts)
+  is shared through `imgui_function_table`, which has no ImFontAtlas calls (no AddFont*). Measured from
+  the headers. The other routes: ReShade's own font setting (changes ReShade's menus too, one font), or
+  compiling our own copy of ImGui's font code against ReShade's atlas (version-locked, two CRT heaps).
+- **Chosen route:** `fonts.cpp` loads the embedded fonts with AddFontMemResourceEx (private to the process),
+  draws each glyph with GDI (GetGlyphOutline, GGO_GRAY8_BITMAP, 65 levels) at the sizes the compass uses
+  (body 12/14.5/17/20/24 px, headings 13/16/19.5/24 px at 1080p, × screen height / 1080; EB Garamond × 1.12
+  as its letters are small for their size), packs them into one RGBA texture (white, coverage in alpha;
+  2048 wide) with GDI's kerning pairs, made on a worker thread and uploaded through ReShade's device
+  (create_resource + create_resource_view); text is drawn as AddImage quads with the view's handle as the
+  ImTextureID. A request uses the smallest baked size at least as big (slight scale down). Until the
+  texture exists, or if anything fails, text uses ReShade's font, and the log says which fonts loaded.
+  That ReShade draws our texture in the HUD's draw list is assumed (its add-on docs); not yet seen.
+- **Look (from the mockup):** text #e9dfc8, headings #d8c79a, lines #8a7444, pinned gold #c9a85a, panels
+  rgba(6,5,4,.88 → .78) with square corners, a soft dark halo and 1 px gold lines top and bottom, a faint rule
+  under titles; the compass bar near-black fading at both ends with a gold hairline that fades too; the
+  minimap rim 2 px gold, a dark 3 px gap, 1 px gold. Icons drawn as shapes from the mockup's SVGs (24 units,
+  sz ≈ 8 units): coiled sword in a flame, bone skull, arch with haze, hooded figure, coin pouch, glowing
+  dot, archway outline; quest objectives a gold ring. No game art.
+- **Layout:** the character panel was already left of the pin list with level tops (build 5b), as the
+  user asked; build 6 keeps it.
 
 ## Merging
 
@@ -450,6 +496,10 @@ when those are absent.
 
 - **windows.h macros:** windows.h defines `far` and `near` as macros, so don't use them as variable names
   (hit twice: C2513).
+- **ReShade's ImGui table is partial:** inline ImGui helpers that call functions missing from
+  `imgui_function_table` fail at link time (LNK2019), e.g. `ImDrawList::AddPolyline` (→ `_AddPolyline`), which
+  PathStroke also needs. Draw strokes as AddLine segments; AddLine, AddConvexPolyFilled, AddCircle(Filled),
+  AddImage are there. Fonts can't be added to the atlas (see "Look and style").
 - **ReShade overlay:** the `reshade_overlay` event fires every frame once an add-on registers it; the
   "OSD" overlay title only shows with ReShade's FPS/clock window.
 - **Testing the compass:** play offline (advised).

@@ -35,7 +35,7 @@ namespace
 	character::View g_view;
 	mem::Module g_mod;
 
-	struct Effect { int icon = -1; std::string name; };
+	struct Effect { int icon = -1; std::string name; bool shown = false; std::string what; };
 	std::unordered_map<int, Effect> g_effects;
 	struct Equip { char kind = 0; float weight = 0; std::string name; };
 	std::unordered_map<long long, Equip> g_equip; // key: kind << 32 | id (weapon and armour ids overlap)
@@ -92,11 +92,17 @@ namespace
 		std::ifstream fe(base + L"-effects.tsv");
 		while (std::getline(fe, line))
 		{
-			std::istringstream ls(line); std::string id, icon, name;
+			// id, icon, name[, shown, what it does] (the last two since build 6; older files: shown = has an icon)
+			std::istringstream ls(line); std::string id, icon, name, shown, what;
 			if (std::getline(ls, id, '\t') && std::getline(ls, icon, '\t'))
 			{
-				std::getline(ls, name);
-				g_effects[std::atoi(id.c_str())] = { std::atoi(icon.c_str()), name };
+				std::getline(ls, name, '\t');
+				const bool new_format = bool(std::getline(ls, shown, '\t'));
+				std::getline(ls, what);
+				if (!what.empty() && what.back() == '\r') what.pop_back();
+				if (!name.empty() && name.back() == '\r') name.pop_back();
+				const int ic = std::atoi(icon.c_str());
+				g_effects[std::atoi(id.c_str())] = { ic, name, new_format ? shown == "1" : ic >= 0, what };
 			}
 		}
 		std::ifstream fq(base + L"-equipment.tsv");
@@ -586,7 +592,7 @@ namespace
 				last = ids;
 			}
 			std::set<std::string> names;
-			for (int id : ids) { const Effect &e = g_effects[id]; if (e.icon >= 0 && !e.name.empty() && names.insert(e.name).second) v.effects.push_back(e.name); }
+			for (int id : ids) { const Effect &e = g_effects[id]; if (e.shown && !e.name.empty() && names.insert(e.name).second) v.effects.push_back({ e.name, e.what }); }
 		}
 		std::lock_guard l(g_lock); g_view = v;
 	}

@@ -682,25 +682,122 @@ def read_minimap(path: Path) -> dict:
     return {"cell": cell, "maps": maps, "links": links, "cells": cells}
 
 
+def _pct(rate: float, what: str) -> str:
+    """A multiplier as players read it: 1.5 -> "+50% what", 0.5 -> "-50% what", 3 -> "x3 what"."""
+    if rate >= 2:
+        return f"x{rate:g} {what}"
+    return f"{(rate - 1) * 100:+.0f}% {what}"
+
+
+_ELEMENTS = (("physics", "physical"), ("magic", "magic"), ("fire", "fire"), ("thunder", "lightning"))
+
+
+def describe_effect(f: dict) -> list[str]:
+    """What a SpEffectParam row does, in short phrases from its stat fields (field names from Paramdex;
+    defaults: rates 1, flat values 0). Fields with no clear meaning for players are left out."""
+    out: list[str] = []
+
+    def rate(key: str, what: str):
+        v = f.get(key, 1.0)
+        if isinstance(v, (int, float)) and abs(v - 1.0) > 1e-4 and v > 0:
+            out.append(_pct(v, what))
+
+    def per_element(suffix: str, what: str, flat: bool = False):
+        vals = {name: f.get(key + suffix, 0 if flat else 1.0) for key, name in _ELEMENTS}
+        base = 0 if flat else 1.0
+        changed = {n: v for n, v in vals.items() if isinstance(v, (int, float)) and abs(v - base) > 1e-4}
+        if not changed:
+            return
+        same = len(changed) == 4 and len(set(changed.values())) == 1
+        groups = [("", next(iter(changed.values())))] if same else [(n + " ", v) for n, v in changed.items()]
+        if not same:  # equal values share one phrase: "+25 magic, fire and lightning defence"
+            by: dict = {}
+            for n, v in changed.items():
+                by.setdefault(v, []).append(n)
+            groups = [((", ".join(ns[:-1]) + " and " + ns[-1] if len(ns) > 1 else ns[0]) + " ", v) for v, ns in by.items()]
+        for name, v in groups:
+            label = f"{name}{what}" if name or what != "defence" else "all defence"
+            out.append(f"{v:+g} {label}" if flat else _pct(v, label))
+
+    rate("maxHpRate", "max HP")
+    rate("maxStaminaRate", "max stamina")
+    rate("equipWeightChangeRate", "equip load")
+    per_element("AttackPowerRate", "damage")
+    per_element("AttackRate", "damage")
+    per_element("Diffence", "defence", flat=True)
+    per_element("DiffenceRate", "defence")
+    cuts = {k: f.get(k + "DamageCutRate", 1.0) for k in ("slash", "blow", "thrust", "neutral", "magic", "fire", "thunder")}
+    changed = {k: v for k, v in cuts.items() if isinstance(v, (int, float)) and abs(v - 1.0) > 1e-4}
+    if changed:
+        if len(set(changed.values())) == 1 and len(changed) >= 4:
+            out.append(_pct(next(iter(changed.values())), "damage taken"))
+        else:
+            names = {"slash": "slash", "blow": "strike", "thrust": "thrust", "neutral": "physical",
+                     "magic": "magic", "fire": "fire", "thunder": "lightning"}
+            out += [_pct(v, names[k] + " damage taken") for k, v in changed.items()]
+    v = f.get("staminaRecoverChangeSpeed", 0)
+    if v:
+        out.append(f"{v:+g} stamina regen")
+    v = f.get("changeSuperArmorPoint", 0)
+    if v:
+        out.append(f"{v:+g} poise")
+    for key, what in (("registPoizonChangeRate", "poison resistance"), ("registIllnessChangeRate", "toxic resistance"),
+                      ("registBloodChangeRate", "bleed resistance"), ("registCurseChangeRate", "curse resistance")):
+        rate(key, what)
+    rate("soulRate", "souls")
+    rate("fallDamageRate", "fall damage")
+    v = f.get("changeHpPoint", 0)
+    if v and v < 0:
+        every = f.get("motionInterval", 0) or 1
+        out.append(f"+{-v:g} HP every {every:g} s")
+    v = f.get("conditionHp", -1.0)
+    if out and isinstance(v, (int, float)) and 0 < v < 100:
+        out[-1] += f" (HP under {v:g}%)"
+    return out
+
+
 def write_effects(data: GameData, target: Path) -> int:
-    """Every SpEffectParam row: id, icon (-1 = none) and English row name, for the stats panel. The
-    add-on recognises effect ids in memory with the full list and shows those with an icon."""
+    """Every SpEffectParam row for the character panel: id, icon (-1 = none), name, shown (1 = an effect
+    players know: it has an icon, or a ring or item gives it) and what it does. "What it does" comes from
+    the stat fields (describe_effect); for a ring or item without such fields, the game's own short
+    description. The add-on recognises effect ids in memory with the full list."""
     from .formats import param as _param
     from . import refdata
     from .formats import bnd3, paramdef
     dex = paramdef.Paramdex(refdata.paramdex_dir("DS1R"))
-    lines = []
+    rows, given = {}, {}  # given: effect id -> (item kind, item id) of the ring or item that gives it
     for f in bnd3.BND3.read(_read_dcx(data.game / "param" / "GameParam" / "GameParam.parambnd.dcx")).files:
-        if f.name.split("\\")[-1].split(".")[0] != "SpEffectParam":
+        pname = f.name.split("\\")[-1].split(".")[0]
+        if pname not in ("SpEffectParam", "EquipParamAccessory", "EquipParamGoods"):
             continue
         p = _param.Param.read(f.data)
         dfn = dex.get(p.param_type, p.row_size)
+        if pname == "SpEffectParam":
+            rows = {row.id: (row, dfn.decode(row.data)) for row in p.rows}
+            continue
+        kind = "Accessory" if pname == "EquipParamAccessory" else "Goods"
         for row in p.rows:
-            icon = dfn.decode(row.data)["iconId"]
-            name = (row.name or "").strip()
-            for prefix in ("[Spell] ", "[Item] ", "[Miracle] ", "[Pyromancy] "):
-                name = name.removeprefix(prefix)
-            lines.append(f"{row.id}\t{icon}\t{name}")
+            ref = dfn.decode(row.data).get("refId", -1)
+            if isinstance(ref, int) and ref > 0 and (ref not in given or kind == "Accessory"):
+                given[ref] = (kind, row.id)
+    lines = []
+    for rid, (row, fields) in rows.items():
+        icon = fields["iconId"]
+        name = (row.name or "").strip()
+        for prefix in ("[Spell] ", "[Item] ", "[Miracle] ", "[Pyromancy] "):
+            name = name.removeprefix(prefix)
+        what = describe_effect(fields)
+        src = given.get(rid)
+        if src:
+            name = data.text(f"{src[0]}_name", src[1]) or name
+            game_text = data.text(f"{src[0]}_description", src[1])
+            # The game's text when the fields miss the point: a trade-off ("..., but halves HP") or a
+            # condition the fields don't carry (Leo Ring: counter attacks only).
+            if game_text and (not what or " but " in game_text or "counter" in game_text.lower()):
+                what = [game_text]
+        shown = 1 if (icon >= 0 or (src and src[0] == "Accessory")) else 0
+        clean = lambda s: s.replace("\t", " ").replace("\n", " ")
+        lines.append(f"{rid}\t{icon}\t{clean(name)}\t{shown}\t{clean(', '.join(what))}")
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return len(lines)
 

@@ -1,0 +1,3 @@
+// The compass's fonts, embedded (SIL OFL 1.1; licences in compass/fonts/). IDs used in fonts.cpp.
+101 RCDATA "../fonts/EBGaramond-Regular.ttf"
+102 RCDATA "../fonts/Cinzel-Regular.ttf"

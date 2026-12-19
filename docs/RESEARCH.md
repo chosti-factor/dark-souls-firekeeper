@@ -57,21 +57,15 @@ Questions not settled yet, with what is known and what would settle each. Settle
   navmesh's room graph) or hand-made links (ladder objects from the map files could give some). 1–2 days, plus the
   navmesh if needed.
 
-## Look and style (asked 2026-12-19, to decide in the main chat)
-- **The user's verdict** (seen in game): the colours "sorta fit the Dark Souls style"; the font and some
-  icons don't. Cause (measured): all text uses ReShade's built-in programmer's font; the person and coin
-  icons are generic shapes.
-- **Fonts suggested** (not tried): EB Garamond for body text (reads better small than Cormorant Garamond),
-  Cinzel for headings and N/E/S/W (carved Roman capitals). Both SIL OFL, so they may ship in this public
-  repo. Optimus Princeps (Manfred Klein, freeware): the user OK'd it (2026-12-19: "all sources point to it free for personal and commercial use. if the author contacts us to change that, we could replace it"); pick between it, Cinzel/EB Garamond or a mix from a mockup.
-- **How to load them** (open): quickest test is ReShade's own font setting (Settings tab), which also
-  changes ReShade's menus. Loading our own fonts into the ImGui font atlas that a ReShade 6.9 add-on shares
-  with ReShade is not checked yet.
-- **Icons suggested** (drawn shapes, no game art): bonfire = coiled sword in a flame; boss = plain skull or
-  a soul wisp; fog gate = arch with white haze; NPC = hooded head and shoulders; merchant = coin pouch,
-  blacksmith = hammer on anvil (if they're split); item = glowing dot (already fits); entrance = archway
-  outline without green; pinned = gold ring. Panels: square corners, near-black fading at the edges, thin
-  dull-gold lines, titles in Cinzel; minimap rim a thin double gold line.
+## Look and style (build 6, decided; see FINDINGS "Look and style")
+- **Does ReShade draw our glyph texture?** Assumed from ReShade's add-on docs (ImTextureID = a resource
+  view handle); settles with the build 6 log (`Fonts: atlas ... made`) and a look at the HUD. If the text
+  stays in ReShade's font with the atlas made, the handle isn't taken: next step would be a ReShade
+  `effect_runtime` texture or our own draw pass.
+- **Verdicts open:** the look, sharpness at 4K (glyphs scaled down a little from the next baked size),
+  icon readability, effect wording for what's worn.
+- **Optimus Princeps** (Manfred Klein, freeware; user OK'd it) stays in `mockup/fonts` only: not used after
+  the switch to Cinzel.
 
 ## Mods
 - **MTD merge** (MTD Update vs 4K UE Part 2): a word-level three-way merge is feasible (see FINDINGS);

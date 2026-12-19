@@ -94,6 +94,8 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   the obejctive selection window, and you list the rings in effects, but not what the effects are, like
   +50% carry weight, these effects should be bulleted and the window should grow to accommodate active
   effects."
+- Style, after the plan for build 6 (2026-12-19, word for word): "lets use option B for fonts (Cinzel and EB
+  Garamod) since we're bundlign it with our addons."
 
 ## Test history
 
@@ -112,8 +114,26 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Log: character positions and the effect list found; weapons missing from the load sum (id clash); effects flickered. No visual verdict yet. |
 | 4d | Load sum includes weapons (ids keyed by kind); effect list walked from its own node (no flicker). Not yet tested. |
 | 4e | Merchants and blacksmiths as their own kind (coin icon, own page and switch); pages only with D-pad left/right. 4c seen: icon count "much better"; some person icons still where nobody is. |
+| 6 | Style option B: Cinzel (headings, N/E/S/W, area name) and EB Garamond (other text) from our own glyph texture; new icons; square near-black panels with gold lines; compass bar and its gold line fade at the ends; minimap double gold rim; effects as bullets saying what they do (from SpEffectParam fields or the game's ring text), panel grows to fit. Not yet tested. |
 | 5b | Fixes from the 5a clips: minimap 35 px higher and no seams; one entrance marker per crossing ("A / B"); character panel level with the pin list, sized to its text, Effects wrapped; key line on two lines; NPC spots nobody stands at dimmed "(not here)" and logged. Not yet tested. |
 | 5a | Minimap (bottom right) from the collision floors. Tested 2026-12-19 (log + 2 clips, Undead Parish / Sen's Fortress gate). User: "both clips show the map, which looks nice". Log: 0.24-0.87 ms per frame, floor 0.0 m under you, map flips m10_01/m15_00 at Sen's gate (the seam, harmless). Clips: the area name under the map overlaps the souls counter's box; faint horizontal seams between the map's row quads. Also seen: the character panel's top isn't level with the pin list and its Effects line runs out of its box; the pin list's key line ("B: close") runs past the window; both entrance markers of one crossing show side by side (user: "only one is necessary"); Siegmeyer stands at Sen's gate (his marker 7 m) while his other spot (200 m) is empty. The log's start line still said "test build 4d" (label not raised since 4d). |
+
+## Test build 6: look and style (what to try, what the log should say)
+
+Installed 2026-12-19 (add-on + compass files rewritten). Normal play is enough; the log says the rest.
+
+| Try | Expected | Log (FirekeeperCompass.log) |
+|---|---|---|
+| Start the game | — | `Firekeeper Compass test build 6 started`; `Fonts: EB Garamond <n> px: <~200> glyphs, <k> kerning pairs` (5 sizes) and `Fonts: Cinzel <n> px: ...` (4 sizes); `Fonts: atlas 2048x<h> made; body EB Garamond, headings Cinzel` |
+| Look at the compass bar | N/E/S/W in Cinzel (carved capitals); bar near-black fading at both ends with a thin gold line under it | — |
+| Walk near markers | New icons: flame with a coiled sword (bonfire), plain bone skull (boss), arch with white haze (fog gate), hooded figure (NPC), coin pouch (merchant), glowing dot (item), archway outline (entrance); pinned = gold with a gold ring | — |
+| Objectives list (top right), pin list (Back) | Square near-black panels, gold lines top and bottom, titles in Cinzel with a faint rule under them; names in EB Garamond; selected row: faint gold band with a gold edge | — |
+| Character panel (opens with the pin list) | Left of the pin list, tops level; Effects as bullets: "• Havel's Ring – +50% equip load"; long ones wrap under their name; the panel grows down to fit all | `Active effects (n): ...` as before |
+| Minimap | Rim = two thin gold lines with a dark gap; N and the area name in Cinzel | — |
+| If the text looks like the old ReShade font | Fonts failed: the log says why (`Fonts: ... not loaded`, `Windows gave ...`, or `atlas ... NOT made`) | as left |
+
+What to tell me: does the look fit, are letters sharp or blurry (at 4K), any text cut off or overlapping,
+which icons read badly, are the effect texts right for what you wear.
 
 ## Test build 5b: fixes from the 5a clips (what to try, what the log should say)
 
@@ -204,13 +224,14 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
    that grid, approximate: ladders, drops and elevators would fail; or on the game's navmesh, a new format)
    = 1-2 days more. Best in a fresh session (the Havok session's brief style). Earlier estimate "3-6 weeks"
    (2026-12-18, FINDINGS "Compass design") was before the collision shapes could be read.
-6b. Look and style = test build 6 (minimap merged into main 2026-12-19, f4dff21). Chosen from the mockup:
-   option C = Optimus Princeps for headings, compass letters and the area name; EB Garamond for body text;
+6b. Look and style = test build 6 (built 2026-12-19, see its test table). Chosen from the mockup: option C,
+   then changed by the user to option B fonts (Cinzel for headings, compass letters and the area name;
+   EB Garamond for body text) as they're bundled with the add-on;
    the new icons (coiled-sword bonfire, skull boss, fog arch, hooded NPC, coin pouch, glowing item dot,
    archway entrance, gold pin ring); square panels, near-black, thin dull-gold lines; minimap rim a double
    gold line. Also: character panel to the LEFT of the pin list; effects as bullets saying what they do
-   (e.g. "+50% equip load"), not only the ring's name; the panel grows to fit. Open: loading own fonts in a
-   ReShade 6.9 add-on (RESEARCH "Look and style").
+   (e.g. "+50% equip load"), not only the ring's name; the panel grows to fit. All built in 6; waiting for
+   the test.
 7. Character panel: effect names only for effects with an icon; check 4d's list and equip load in game.
 8. Draft dark-souls-modding skill updates for the user (PlayerGameData layout, equip id overlap, effect
    list nodes, character position path, MenuMan+0x50, hkx format, map default place, hit filter 8).

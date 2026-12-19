@@ -20,6 +20,7 @@
 #include <vector>
 #include <unordered_map>
 #include "character.hpp"
+#include "fonts.hpp"
 #include "input.hpp"
 #include "minimap.hpp"
 #include "probe.hpp"
@@ -145,17 +146,44 @@ namespace
 	float wrap180(float a) { a = std::fmod(a + 180.f, 360.f); if (a < 0) a += 360.f; return a - 180.f; }
 	ImU32 col(int r, int g, int b, float a) { return IM_COL32(r, g, b, int(std::clamp(a, 0.f, 1.f) * 255.f)); }
 
-	ImVec2 text_size(float fs, const char *t)
-	{
-		const ImVec2 v = ImGui::CalcTextSize(t, nullptr, false, -1.f);
-		const float k = fs / ImGui::GetFontSize();
-		return { v.x * k, v.y * k };
-	}
+	// Text: EB Garamond (body) or Cinzel (headings, compass letters, area name) once fonts.cpp has made its
+	// atlas; ReShade's font until then or if that fails.
+	ImVec2 text_size(float fs, const char *t, fonts::Face f = fonts::Body) { return fonts::measure(f, fs, t); }
+	ImVec2 head_size(float fs, const char *t) { return fonts::measure(fonts::Heading, fs, t); }
 
-	void text(ImDrawList *dl, float fs, float x, float y, ImU32 c, const char *t, bool shadow = true)
+	void text(ImDrawList *dl, float fs, float x, float y, ImU32 c, const char *t, bool shadow = true, fonts::Face f = fonts::Body)
 	{
-		if (shadow) dl->AddText(ImGui::GetFont(), fs, { x + 1, y + 1 }, col(0, 0, 0, ((c >> 24) & 0xFF) / 255.f * 0.8f), t);
-		dl->AddText(ImGui::GetFont(), fs, { x, y }, c, t);
+		const float o = std::max(1.f, fs / 18.f);
+		if (shadow) fonts::draw(dl, f, fs, { x + o, y + o }, col(0, 0, 0, ((c >> 24) & 0xFF) / 255.f * 0.8f), t);
+		fonts::draw(dl, f, fs, { x, y }, c, t);
+	}
+	void head(ImDrawList *dl, float fs, float x, float y, ImU32 c, const char *t, bool shadow = true) { text(dl, fs, x, y, c, t, shadow, fonts::Heading); }
+
+	// Style option B colours (from the mockup): parchment text, dull gold lines, near-black panels.
+	ImU32 c_text(float a = 0.95f) { return col(233, 223, 200, a); }   // #e9dfc8
+	ImU32 c_head(float a = 0.95f) { return col(216, 199, 154, a); }   // #d8c79a
+	ImU32 c_dim(float a = 0.85f) { return col(190, 178, 150, a); }
+	ImU32 c_line(float a = 1.f) { return col(138, 116, 68, a); }      // #8a7444
+	ImU32 c_gold(float a = 1.f) { return col(201, 168, 90, a); }      // #c9a85a, pinned
+
+	// A panel: square corners, near-black (a little lighter at the bottom), a soft dark halo, thin dull-gold
+	// lines on top and bottom.
+	void panel(ImDrawList *dl, float x0, float y0, float x1, float y1, float s)
+	{
+		for (int i = 3; i >= 1; --i)
+		{
+			const float g = 10.f * s * i;
+			dl->AddRectFilled({ x0 - g, y0 - g * 0.6f }, { x1 + g, y1 + g * 0.6f }, col(0, 0, 0, 0.07f), g);
+		}
+		dl->AddRectFilledMultiColor({ x0, y0 }, { x1, y1 }, col(6, 5, 4, 0.88f), col(6, 5, 4, 0.88f), col(6, 5, 4, 0.78f), col(6, 5, 4, 0.78f));
+		const float t = std::max(1.f, s);
+		dl->AddRectFilled({ x0, y0 }, { x1, y0 + t }, c_line());
+		dl->AddRectFilled({ x0, y1 - t }, { x1, y1 }, c_line());
+	}
+	// The faint gold rule under a panel title.
+	void title_rule(ImDrawList *dl, float x0, float x1, float y, float s)
+	{
+		dl->AddRectFilled({ x0, y }, { x1, y + std::max(1.f, s) }, c_line(0.5f));
 	}
 
 	void arrow(ImDrawList *dl, float x, float y, float size, bool up, ImU32 c)
@@ -164,88 +192,92 @@ namespace
 		else dl->AddTriangleFilled({ x - size, y - size * 0.6f }, { x + size, y - size * 0.6f }, { x, y + size * 0.6f }, c);
 	}
 
-	// A flame: a teardrop with a pointed tip, centred on (x, y); size = bulb radius.
-	void flame(ImDrawList *dl, float x, float y, float size, ImU32 outer, ImU32 inner, ImU32 outline)
-	{
-		auto shape = [&](float r, float lift, ImU32 c) {
-			ImVec2 pts[24];
-			const float cy = y + r * 0.45f + lift;
-			pts[0] = { x + r * 0.15f, cy - r * 2.3f }; // tip, leaning a little like a flicker
-			for (int i = 0; i < 23; ++i)
-			{
-				const float a = (-35.f + 250.f * i / 22.f) * 3.14159265f / 180.f; // right side, round bottom, left side
-				pts[i + 1] = { x + std::cos(a) * r, cy + std::sin(a) * r };
-			}
-			dl->AddConvexPolyFilled(pts, 24, c, 0);
-		};
-		shape(size + 1.5f, 0.f, outline);
-		shape(size, 0.f, outer);
-		shape(size * 0.5f, size * 0.25f, inner);
-	}
-
-	// One icon per marker kind. Fog gates are "boss" markers whose name starts with "Fog gate".
-	// main = the kind's colour (gold when pinned), grey for far markers.
+	// One icon per marker kind (style option B, shapes from the mockup's 24-unit SVGs, centred on 12,12;
+	// sz ~ 8 units). Fog gates are "boss" markers whose name starts with "Fog gate". Pinned = gold,
+	// far = grey. A soft dark halo keeps them readable on bright ground.
 	void icon(ImDrawList *dl, const Marker &m, float x, float y, float sz, float a, bool pinned, bool grey)
 	{
-		const ImU32 outline = col(0, 0, 0, a * 0.6f);
-		auto pick = [&](int r, int g, int b) { return grey ? col(150, 150, 150, a * 0.5f) : pinned ? col(255, 210, 80, a) : col(r, g, b, a); };
-		const std::string &k = m.kind;
-		if (k == "bonfire")
-			flame(dl, x, y - 1.f, sz, pick(255, 140, 30), grey ? col(210, 210, 210, a * 0.5f) : col(255, 240, 180, a), outline);
-		else if (k == "boss" && m.name.rfind("Fog gate", 0) == 0)
+		const float k = sz / 8.f;
+		auto P = [&](float ux, float uy) { return ImVec2{ x + (ux - 12.f) * k, y + (uy - 12.f) * k }; };
+		auto pick = [&](int r, int g, int b, float al = 1.f) { return grey ? col(150, 150, 150, a * 0.5f * al) : pinned ? c_gold(a * al) : col(r, g, b, a * al); };
+		const ImU32 dark = col(26, 20, 16, a);
+		const float w = std::max(1.f, 1.7f * k);
+		// ReShade's ImGui table has no AddPolyline (PathStroke needs it): strokes are drawn as AddLine segments.
+		auto stroke = [&](const ImVec2 *pts, int n, ImU32 c, float th) { for (int i = 0; i + 1 < n; ++i) dl->AddLine(pts[i], pts[i + 1], c, th); };
+		// An arch: up from (cx - r, 21), over the top round (cx, cy), down to (cx + r, 21).
+		auto arch = [&](float cx, float cy, float r, ImVec2 *out) {
+			out[0] = P(cx - r, 21);
+			for (int i = 0; i <= 12; ++i) { const float t = 3.14159265f * (1.f + i / 12.f); out[1 + i] = P(cx + std::cos(t) * r, cy + std::sin(t) * r); }
+			out[14] = P(cx + r, 21);
+		};
+		ImVec2 ap[15];
+		dl->AddCircleFilled({ x, y }, 10.5f * k, col(0, 0, 0, a * 0.28f));
+		const std::string &kind = m.kind;
+		if (kind == "bonfire")
 		{
-			// a doorway filled with white mist
-			const ImU32 c = pick(225, 230, 240);
-			dl->AddRectFilled({ x - sz * 0.95f, y - sz * 0.6f }, { x + sz * 0.95f, y + sz * 1.1f }, outline, sz * 0.9f, ImDrawFlags_RoundCornersTop);
-			dl->AddRectFilled({ x - sz * 0.8f, y - sz * 0.45f }, { x + sz * 0.8f, y + sz * 1.0f }, c, sz * 0.8f, ImDrawFlags_RoundCornersTop);
-			dl->AddRectFilled({ x - sz * 0.45f, y - sz * 0.1f }, { x + sz * 0.45f, y + sz * 1.0f }, col(255, 255, 255, a * 0.85f), sz * 0.45f, ImDrawFlags_RoundCornersTop);
+			// a coiled sword planted in a flame
+			ImVec2 f[24];
+			for (int i = 0; i < 23; ++i)
+			{
+				const float t = (-30.f + 240.f * i / 22.f) * 3.14159265f / 180.f;
+				f[i + 1] = P(12.f + std::cos(t) * 6.f, 14.f + std::sin(t) * 6.f);
+			}
+			f[0] = P(12.f, 2.f);
+			dl->AddConvexPolyFilled(f, 24, pick(224, 138, 44, 0.85f));
+			const ImU32 steel = grey ? col(200, 200, 200, a * 0.5f) : col(233, 223, 200, a);
+			dl->AddLine(P(12, 6), P(12, 20), steel, w * 0.9f);                       // blade
+			dl->AddLine(P(9.5f, 7.5f), P(14.5f, 7.5f), steel, w);                    // guard
+			const ImVec2 coil[] = { P(12, 10), P(10.2f, 11.2f), P(12, 12.4f), P(13.8f, 13.6f), P(12, 14.8f), P(10.2f, 16.f), P(12, 17.2f) };
+			stroke(coil, 7, steel, w * 0.75f);
 		}
-		else if (k == "boss")
+		else if (kind == "boss" && m.name.rfind("Fog gate", 0) == 0)
 		{
-			// a horned skull: round head, two horns, dark eyes
-			const ImU32 c = pick(220, 60, 50);
-			dl->AddTriangleFilled({ x - sz * 0.9f, y - sz * 0.2f }, { x - sz * 0.4f, y - sz * 0.6f }, { x - sz * 1.2f, y - sz * 1.4f }, c);
-			dl->AddTriangleFilled({ x + sz * 0.9f, y - sz * 0.2f }, { x + sz * 0.4f, y - sz * 0.6f }, { x + sz * 1.2f, y - sz * 1.4f }, c);
-			dl->AddCircleFilled({ x, y }, sz * 0.95f + 1.5f, outline);
-			dl->AddCircleFilled({ x, y }, sz * 0.95f, c);
-			dl->AddCircleFilled({ x - sz * 0.35f, y - sz * 0.05f }, sz * 0.22f, col(20, 10, 10, a));
-			dl->AddCircleFilled({ x + sz * 0.35f, y - sz * 0.05f }, sz * 0.22f, col(20, 10, 10, a));
+			// an arch with white haze inside
+			arch(12, 11, 5, ap); dl->AddConvexPolyFilled(ap, 15, col(255, 255, 255, a * (grey ? 0.2f : 0.45f)));
+			arch(12, 10, 7, ap); stroke(ap, 15, pick(200, 195, 184), w);
 		}
-		else if (k == "npc")
+		else if (kind == "boss")
 		{
-			// a person: head and shoulders
-			const ImU32 c = pick(110, 170, 255);
-			dl->AddCircleFilled({ x, y - sz * 0.45f }, sz * 0.5f + 1.5f, outline);
-			dl->AddCircleFilled({ x, y - sz * 0.45f }, sz * 0.5f, c);
-			dl->AddRectFilled({ x - sz * 0.95f, y + sz * 0.15f }, { x + sz * 0.95f, y + sz * 1.0f }, outline, sz * 0.6f, ImDrawFlags_RoundCornersTop);
-			dl->AddRectFilled({ x - sz * 0.8f, y + sz * 0.25f }, { x + sz * 0.8f, y + sz * 0.95f }, c, sz * 0.5f, ImDrawFlags_RoundCornersTop);
+			// a plain skull: cranium, jaw, dark eyes, teeth
+			const ImU32 bone = pick(217, 210, 192);
+			dl->AddCircleFilled(P(12, 10), 7.f * k, bone);
+			dl->AddRectFilled(P(7.5f, 13.f), P(16.5f, 19.f), bone);
+			dl->AddCircleFilled(P(9.3f, 11.f), 1.8f * k, dark);
+			dl->AddCircleFilled(P(14.7f, 11.f), 1.8f * k, dark);
+			for (float tx : { 10.f, 12.f, 14.f }) dl->AddLine(P(tx, 17.f), P(tx, 19.f), dark, std::max(1.f, k));
 		}
-		else if (k == "merchant")
+		else if (kind == "npc")
 		{
-			// a coin: copper disc with a darker ring
-			const ImU32 c = pick(225, 150, 70);
-			dl->AddCircleFilled({ x, y }, sz * 0.85f + 1.5f, outline);
-			dl->AddCircleFilled({ x, y }, sz * 0.85f, c);
-			dl->AddCircle({ x, y }, sz * 0.55f, grey ? col(110, 110, 110, a * 0.5f) : col(120, 70, 25, a), 0, 1.6f);
+			// a hooded head and shoulders, the face in shadow
+			const ImU32 cloth = pick(185, 179, 163);
+			dl->AddCircleFilled(P(12, 8.8f), 5.6f * k, cloth);
+			const ImVec2 body[] = { P(7.9f, 13.4f), P(16.1f, 13.4f), P(20, 21), P(4, 21) };
+			dl->AddConvexPolyFilled(body, 4, cloth);
+			dl->AddCircleFilled(P(12, 9.6f), 2.9f * k, dark);
 		}
-		else if (k == "item")
+		else if (kind == "merchant")
 		{
-			// a glowing pickup, like the game's item sparkle
-			const ImU32 c = pick(255, 245, 200);
-			dl->AddCircleFilled({ x, y }, sz * 0.95f, grey ? col(150, 150, 150, a * 0.2f) : col(255, 240, 170, a * 0.25f));
-			dl->AddCircleFilled({ x, y }, sz * 0.5f + 1.5f, outline);
-			dl->AddCircleFilled({ x, y }, sz * 0.5f, c);
+			// a coin pouch: tied neck, round body
+			const ImU32 leather = pick(168, 132, 74);
+			const ImVec2 neck[] = { P(9, 4), P(15, 4), P(14, 8), P(10, 8) };
+			dl->AddConvexPolyFilled(neck, 4, leather);
+			dl->AddCircleFilled(P(12, 14.5f), 6.5f * k, leather);
+			dl->AddLine(P(9.5f, 7.4f), P(14.5f, 7.4f), grey ? col(90, 90, 90, a * 0.5f) : col(90, 67, 32, a), w * 0.8f);
 		}
-		else if (k == "entrance")
+		else if (kind == "item")
 		{
-			// an arrow into a doorway
-			const ImU32 c = pick(120, 210, 120);
-			dl->AddRect({ x - sz * 0.8f, y - sz * 0.9f }, { x + sz * 0.8f, y + sz * 0.9f }, outline, 0, 0, 4.f);
-			dl->AddRect({ x - sz * 0.8f, y - sz * 0.9f }, { x + sz * 0.8f, y + sz * 0.9f }, c, 0, 0, 2.f);
-			dl->AddTriangleFilled({ x - sz * 0.35f, y - sz * 0.5f }, { x - sz * 0.35f, y + sz * 0.5f }, { x + sz * 0.45f, y }, c);
+			// a glowing dot, like the game's item sparkle
+			dl->AddCircleFilled({ x, y }, 7.f * k, pick(255, 246, 216, 0.25f));
+			dl->AddCircleFilled({ x, y }, 3.2f * k, pick(255, 246, 216));
 		}
-		else // quest objectives and anything new
-			dl->AddCircleFilled({ x, y }, sz * 0.7f, pick(255, 210, 80));
+		else if (kind == "entrance")
+		{
+			// an archway outline on the ground
+			arch(12, 11, 6, ap); stroke(ap, 15, pick(200, 185, 143), w * 1.1f);
+			dl->AddLine(P(3, 21), P(21, 21), pick(200, 185, 143), w * 0.85f);
+		}
+		else // quest objectives and anything new: a gold ring
+			dl->AddCircle({ x, y }, 5.f * k, c_gold(a), 0, w * 1.2f);
 	}
 
 	// ---------- compass ----------
@@ -264,16 +296,25 @@ namespace
 		const float big = 20.f * s, small = 15.f * s;
 
 		const float fade = w * 0.18f;
-		dl->AddRectFilledMultiColor({ left, top }, { left + fade, top + h }, col(0, 0, 0, 0), col(0, 0, 0, 0.45f), col(0, 0, 0, 0.45f), col(0, 0, 0, 0));
-		dl->AddRectFilled({ left + fade, top }, { right - fade, top + h }, col(0, 0, 0, 0.45f));
-		dl->AddRectFilledMultiColor({ right - fade, top }, { right, top + h }, col(0, 0, 0, 0.45f), col(0, 0, 0, 0), col(0, 0, 0, 0), col(0, 0, 0, 0.45f));
+		// Near-black, fading out at both ends; a thin dull-gold line under it that fades the same way.
+		const ImU32 bg = col(8, 7, 6, 0.62f), clear = col(8, 7, 6, 0);
+		dl->AddRectFilledMultiColor({ left, top }, { left + fade, top + h }, clear, bg, bg, clear);
+		dl->AddRectFilled({ left + fade, top }, { right - fade, top + h }, bg);
+		dl->AddRectFilledMultiColor({ right - fade, top }, { right, top + h }, bg, clear, clear, bg);
+		{
+			const float ly = top + h - 2.f * s, t = std::max(1.f, s);
+			const float lf = w * 0.2f;
+			dl->AddRectFilledMultiColor({ left, ly }, { left + lf, ly + t }, c_line(0), c_line(), c_line(), c_line(0));
+			dl->AddRectFilled({ left + lf, ly }, { right - lf, ly + t }, c_line());
+			dl->AddRectFilledMultiColor({ right - lf, ly }, { right, ly + t }, c_line(), c_line(0), c_line(0), c_line());
+		}
 
 		float heading = 0;
 		if (!(v.have_heading && probe::heading_from(v.camera_matrix, v.camera_variant, heading)))
 		{
 			const char *msg = "Compass: searching...";
 			const ImVec2 ts = text_size(small, msg);
-			text(dl, small, cx - ts.x * 0.5f, mid - ts.y * 0.5f, col(200, 190, 170, 0.8f), msg);
+			text(dl, small, cx - ts.x * 0.5f, mid - ts.y * 0.5f, c_dim(0.8f), msg);
 			return;
 		}
 
@@ -289,11 +330,11 @@ namespace
 			{
 				const bool cardinal = deg % 90 == 0;
 				const float fs = cardinal ? big : small;
-				const ImVec2 ts = text_size(fs, label);
-				text(dl, fs, x - ts.x * 0.5f, mid - ts.y * 0.5f, cardinal ? col(235, 225, 200, a) : col(200, 190, 170, a * 0.85f), label, false);
+				const ImVec2 ts = head_size(fs, label);
+				head(dl, fs, x - ts.x * 0.5f, mid - ts.y * 0.5f, cardinal ? c_head(a) : c_dim(a * 0.85f), label, false);
 			}
 			else
-				dl->AddLine({ x, mid - 4.f * s }, { x, mid + 4.f * s }, col(200, 190, 170, a * 0.7f), 1.5f * s);
+				dl->AddLine({ x, mid - 4.f * s }, { x, mid + 4.f * s }, c_line(a * 0.9f), 1.5f * s);
 		}
 
 		Vec3 p;
@@ -360,11 +401,11 @@ namespace
 				const float grow = grey ? 0.6f : pinned ? 1.f + closeness : 0.7f + 1.3f * closeness;
 				const float sz = 7.f * grow * (k == focus ? 1.15f : 1.f) * (pinned ? 1.1f : 1.f) * s;
 				icon(dl, g_markers[m.i], x, mid, sz, a, pinned, grey);
-				if (pinned) dl->AddCircle({ x, mid }, sz * 2.f, col(255, 210, 80, a * 0.8f), 0, 1.5f * s);
+				if (pinned) dl->AddCircle({ x, mid }, sz * 1.7f, c_gold(a * 0.9f), 0, 1.5f * s);
 				if (!m.in_view) // behind you: a pointer at the bar's end, the way to turn
 				{
 					const float d = m.r > 0 ? 1.f : -1.f;
-					dl->AddTriangleFilled({ x + d * sz * 2.0f, mid - sz * 0.7f }, { x + d * sz * 2.0f, mid + sz * 0.7f }, { x + d * sz * 3.0f, mid }, col(255, 210, 80, a));
+					dl->AddTriangleFilled({ x + d * sz * 2.0f, mid - sz * 0.7f }, { x + d * sz * 2.0f, mid + sz * 0.7f }, { x + d * sz * 3.0f, mid }, c_gold(a));
 				}
 				if (!grey && m.dy > 3.f) arrow(dl, x + sz * 1.5f, mid - sz * 1.0f, 0.6f * sz, true, col(245, 235, 210, a));
 				else if (!grey && m.dy < -3.f) arrow(dl, x + sz * 1.5f, mid + sz * 0.9f, 0.6f * sz, false, col(245, 235, 210, a));
@@ -380,12 +421,12 @@ namespace
 				const float fs = small * 1.1f;
 				const ImVec2 ts = text_size(fs, line);
 				const float ty = top - ts.y - 6.f * s;
-				text(dl, fs, cx - ts.x * 0.5f, ty, col(245, 235, 210, 0.95f), line);
+				text(dl, fs, cx - ts.x * 0.5f, ty, c_text(), line);
 				if (std::fabs(m.dy) > 3.f) arrow(dl, cx + ts.x * 0.5f + 10.f * s, ty + ts.y * 0.5f, 4.5f * s, m.dy > 0, col(245, 235, 210, 0.95f));
 			}
 		}
 
-		dl->AddTriangleFilled({ cx - 5.f * s, top + h + 6.f * s }, { cx + 5.f * s, top + h + 6.f * s }, { cx, top + h }, col(235, 225, 200, 0.9f));
+		dl->AddTriangleFilled({ cx - 5.f * s, top + h + 6.f * s }, { cx + 5.f * s, top + h + 6.f * s }, { cx, top + h }, c_head(0.9f));
 
 		if (g_show_debug)
 		{
@@ -407,22 +448,23 @@ namespace
 		const float s = io.DisplaySize.y / 1080.f, fs = 17.f * s, row = fs * 1.45f;
 		const float width = 380.f * s, x1 = io.DisplaySize.x - 40.f * s, x0 = x1 - width;
 		float y = 120.f * s;
-		const float bottom = y + row * (1.3f + float(g_pin_order.size()));
-		dl->AddRectFilledMultiColor({ x0 - 20.f * s, y - 8.f * s }, { x1 + 10.f * s, bottom }, col(0, 0, 0, 0), col(0, 0, 0, 0.45f), col(0, 0, 0, 0.45f), col(0, 0, 0, 0));
-		text(dl, fs * 1.1f, x0, y, col(235, 225, 200, 0.95f), "Objectives");
-		y += row * 1.3f;
+		const float bottom = y + row * (1.5f + float(g_pin_order.size()));
+		panel(dl, x0 - 18.f * s, y - 10.f * s, x1 + 4.f * s, bottom, s);
+		head(dl, fs * 1.15f, x0, y, c_head(), "Objectives");
+		title_rule(dl, x0, x1 - 14.f * s, y + row * 1.15f, s);
+		y += row * 1.5f;
 		for (int i : g_pin_order)
 		{
 			const Marker &m = g_markers[i];
 			icon(dl, m, x0 + 7.f * s, y + fs * 0.55f, 5.f * s, 1.f, false, false);
-			text(dl, fs, x0 + 20.f * s, y, col(240, 232, 215, 0.95f), m.name.c_str());
+			text(dl, fs, x0 + 20.f * s, y, c_text(), m.name.c_str());
 			if (hp)
 			{
 				const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
 				char d[32]; std::snprintf(d, sizeof(d), "%.0f m", std::sqrt(dx * dx + dy * dy + dz * dz));
 				const ImVec2 ts = text_size(fs, d);
-				text(dl, fs, x1 - ts.x - 16.f * s, y, col(210, 200, 180, 0.9f), d);
-				if (std::fabs(dy) > 3.f) arrow(dl, x1 - 6.f * s, y + fs * 0.55f, 4.5f * s, dy > 0, col(210, 200, 180, 0.9f));
+				text(dl, fs, x1 - ts.x - 16.f * s, y, c_dim(0.9f), d);
+				if (std::fabs(dy) > 3.f) arrow(dl, x1 - 6.f * s, y + fs * 0.55f, 4.5f * s, dy > 0, c_dim(0.9f));
 			}
 			y += row;
 		}
@@ -659,7 +701,7 @@ namespace
 			const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
 			const float flat = std::sqrt(dx * dx + dz * dz), dist = std::sqrt(flat * flat + dy * dy);
 			const float a = (q == 0 ? 1.f : 0.7f) * std::max(op, 0.6f);
-			const ImU32 gold = col(255, 210, 80, a);
+			const ImU32 gold = c_gold(a);
 			const bool inside = flat < range * 0.9f;
 			if (inside)
 			{
@@ -695,13 +737,15 @@ namespace
 		}
 
 		// Rim, north mark, the player arrow (the camera's direction), the area name.
-		dl->AddCircle({ cx, cy }, R, col(20, 16, 12, 0.9f * op), 64, 3.f * s);
-		dl->AddCircle({ cx, cy }, R - 2.f * s, col(200, 180, 140, 0.5f * op), 64, 1.f * s);
+		// Rim: a double dull-gold line (2 px, a dark gap, 1 px), as in the mockup.
+		dl->AddCircle({ cx, cy }, R + 1.f * s, c_line(op), 96, 2.f * s);
+		dl->AddCircle({ cx, cy }, R + 3.5f * s, col(8, 7, 6, 0.7f * op), 96, 3.f * s);
+		dl->AddCircle({ cx, cy }, R + 5.5f * s, c_line(op), 96, std::max(1.f, s));
 		{
 			const ImVec2 north = to_screen(0.f, range);
 			const float ux = (north.x - cx) / R, uy = (north.y - cy) / R;
-			const ImVec2 ts = text_size(15.f * s, "N");
-			text(dl, 15.f * s, cx + ux * (R - 12.f * s) - ts.x * 0.5f, cy + uy * (R - 12.f * s) - ts.y * 0.5f, col(235, 225, 200, op), "N");
+			const ImVec2 ts = head_size(15.f * s, "N");
+			head(dl, 15.f * s, cx + ux * (R - 12.f * s) - ts.x * 0.5f, cy + uy * (R - 12.f * s) - ts.y * 0.5f, c_head(op), "N");
 		}
 		{
 			const float look = g_minimap_north_up && have_heading ? heading * 0.01745329f : 0.f; // north up: the arrow turns instead
@@ -716,8 +760,8 @@ namespace
 		const char *area = area_at(p);
 		if (area)
 		{
-			const ImVec2 ts = text_size(15.f * s, area);
-			text(dl, 15.f * s, cx - ts.x * 0.5f, cy + R + 8.f * s, col(235, 225, 200, 0.9f * std::max(op, 0.6f)), area);
+			const ImVec2 ts = head_size(16.f * s, area);
+			head(dl, 16.f * s, cx - ts.x * 0.5f, cy + R + 11.f * s, c_head(0.9f * std::max(op, 0.6f)), area);
 		}
 
 		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -737,6 +781,22 @@ namespace
 
 	// ---------- character panel (top right, under the objectives) ----------
 
+	// Splits text into lines no wider than max_w (at word breaks; a long word stays whole).
+	std::vector<std::string> wrap(const std::string &t, float fs, float max_w)
+	{
+		std::vector<std::string> out; std::string cur; size_t i = 0;
+		while (i < t.size())
+		{
+			size_t j = t.find(' ', i); if (j == std::string::npos) j = t.size();
+			const std::string word = t.substr(i, j - i), next = cur.empty() ? word : cur + " " + word;
+			if (!cur.empty() && text_size(fs, next.c_str()).x > max_w) { out.push_back(cur); cur = word; }
+			else cur = next;
+			i = j + 1;
+		}
+		if (!cur.empty()) out.push_back(cur);
+		return out;
+	}
+
 	void draw_character(float y)
 	{
 		if (!g_show_character) return;
@@ -745,10 +805,11 @@ namespace
 		ImGuiIO &io = ImGui::GetIO();
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
 		const float s = io.DisplaySize.y / 1080.f, fs = 16.f * s, row = fs * 1.4f;
-		// Left of the pin list (which is 620 px wide, centred), same style; its box top is level with the
-		// list's (y), and it's as wide as its longest line (5a clip: Effects ran out of the box).
-		const float x1 = io.DisplaySize.x * 0.5f - 310.f * s - 24.f * s, label_w = 130.f * s;
-		const float max_value_w = x1 - 40.f * s - label_w;
+		// Left of the pin list (620 px wide, centred), tops level (user, 2026-12-19). It's as wide as its
+		// longest line, at most the room left of the pin list; effects are bullets saying what each does,
+		// and the panel grows down to fit them all.
+		const float x1 = io.DisplaySize.x * 0.5f - 310.f * s - 24.f * s, label_w = 130.f * s, pad = 18.f * s;
+		const float max_w = std::min(x1 - 26.f * s - 2.f * pad, 560.f * s);
 		std::vector<std::pair<std::string, std::string>> lines;
 		const char *area = hp ? area_at(p) : nullptr;
 		lines.push_back({ "Area", area ? area : "unknown" });
@@ -764,37 +825,65 @@ namespace
 			lines.push_back({ "Equip load", b });
 		}
 		else if (c.have) lines.push_back({ "Equip load", "searching..." });
-		if (c.have)
+
+		// Effects: "• Name" then what it does, on the same line when it fits, else wrapped below it.
+		struct Bullet { std::string name; std::vector<std::string> what; bool same_line; std::string what_one; };
+		std::vector<Bullet> bullets;
+		const float bullet_x = 16.f * s, what_fs = fs * 0.95f;
+		for (const character::View::Effect &e : c.effects)
 		{
-			// One line per as many effects as fit; the label only on the first.
-			std::string cur;
-			bool first = true;
-			for (size_t k = 0; k <= c.effects.size(); ++k)
+			Bullet bl{ e.name, {}, false, e.what };
+			if (!e.what.empty())
 			{
-				const bool end = k == c.effects.size();
-				const std::string next = end ? cur : cur.empty() ? c.effects[k] : cur + ", " + c.effects[k];
-				if (!end && (cur.empty() || text_size(fs, (next + ",").c_str()).x <= max_value_w)) { cur = next; continue; }
-				if (!cur.empty() || first) lines.push_back({ first ? "Effects" : "", cur.empty() ? "none" : (end ? cur : cur + ",") });
-				first = false;
-				if (!end) cur = c.effects[k];
+				const std::string one = e.name + "  \xE2\x80\x93  " + e.what; // en dash
+				if (text_size(fs, one.c_str()).x <= max_w - bullet_x) bl.same_line = true;
+				else bl.what = wrap(e.what, what_fs, max_w - bullet_x - 10.f * s);
 			}
+			bullets.push_back(std::move(bl));
 		}
 		const std::string title = c.name.empty() ? "Character" : c.name;
-		float widest = text_size(fs * 1.1f, title.c_str()).x - label_w;
-		for (auto &[label, value] : lines) widest = std::max(widest, text_size(fs, value.c_str()).x);
-		const float width = std::clamp(label_w + widest + 8.f * s, 380.f * s, x1 - 26.f * s), x0 = x1 - width;
+		float widest = head_size(fs * 1.15f, title.c_str()).x;
+		for (auto &[label, value] : lines) widest = std::max(widest, label_w + text_size(fs, value.c_str()).x);
+		for (const character::View::Effect &e : c.effects)
+		{
+			const std::string one = e.what.empty() ? e.name : e.name + "  \xE2\x80\x93  " + e.what;
+			widest = std::max(widest, bullet_x + std::min(text_size(fs, one.c_str()).x, max_w - bullet_x));
+		}
+		const float width = std::clamp(widest, 360.f * s, max_w), x0 = x1 - pad - width;
+		int effect_rows = c.have ? 1 : 0; // the "Effects" label
+		for (const Bullet &bl : bullets) effect_rows += 1 + int(bl.what.size());
+		if (c.have && bullets.empty()) effect_rows = 1; // "Effects   none"
 		const float top = y;
 		y += 12.f * s;
-		const float bottom = y + row * (1.6f + float(lines.size()));
-		dl->AddRectFilled({ x0 - 14.f * s, top }, { x1, bottom }, col(10, 8, 6, 0.86f), 6.f * s, 0);
-		dl->AddRect({ x0 - 14.f * s, top }, { x1, bottom }, col(200, 170, 110, 0.6f), 6.f * s, 0, 1.5f * s);
-		text(dl, fs * 1.1f, x0, y, col(235, 225, 200, 0.95f), title.c_str());
-		y += row * 1.3f;
+		const float bottom = y + row * (1.6f + float(lines.size()) + float(effect_rows)) + 4.f * s;
+		panel(dl, x0 - pad, top, x1, bottom, s);
+		head(dl, fs * 1.15f, x0, y, c_head(), title.c_str());
+		title_rule(dl, x0, x1 - pad, y + row * 1.15f, s);
+		y += row * 1.5f;
 		for (auto &[label, value] : lines)
 		{
-			text(dl, fs, x0, y, col(200, 190, 170, 0.85f), label.c_str());
-			text(dl, fs, x0 + label_w, y, col(240, 232, 215, 0.95f), value.c_str());
+			text(dl, fs, x0, y, c_dim(), label.c_str());
+			text(dl, fs, x0 + label_w, y, c_text(), value.c_str());
 			y += row;
+		}
+		if (c.have)
+		{
+			text(dl, fs, x0, y, c_dim(), "Effects");
+			if (bullets.empty()) text(dl, fs, x0 + label_w, y, c_text(0.7f), "none");
+			y += row;
+			for (const Bullet &bl : bullets)
+			{
+				dl->AddCircleFilled({ x0 + 5.f * s, y + fs * 0.62f }, 2.4f * s, c_line());
+				text(dl, fs, x0 + bullet_x, y, c_head(), bl.name.c_str());
+				if (bl.same_line)
+				{
+					const float nx = x0 + bullet_x + text_size(fs, bl.name.c_str()).x;
+					const std::string rest = "  \xE2\x80\x93  " + bl.what_one;
+					text(dl, fs, nx, y, c_text(), rest.c_str());
+				}
+				y += row;
+				for (const std::string &l : bl.what) { text(dl, what_fs, x0 + bullet_x + 10.f * s, y, c_text(), l.c_str()); y += row; }
+			}
 		}
 	}
 
@@ -892,21 +981,21 @@ namespace
 		const char *hint2 = input::installed() ? "Left / Right: page    B: close" : "Left / Right: page    F7: close";
 		const bool two_hint_lines = text_size(fs * 0.85f, hint).x > width - 36.f * s; // 5a clip: "B: close" ran past the box
 		const float height = row * (rows + 3.6f + (two_hint_lines ? 0.8f : 0.f));
-		dl->AddRectFilled({ x0, y0 }, { x0 + width, y0 + height }, col(10, 8, 6, 0.86f), 6.f * s, 0);
-		dl->AddRect({ x0, y0 }, { x0 + width, y0 + height }, col(200, 170, 110, 0.6f), 6.f * s, 0, 1.5f * s);
+		panel(dl, x0, y0, x0 + width, y0 + height, s);
 
-		char head[96]; std::snprintf(head, sizeof(head), "Pin objectives:  <  %s  >", g_kinds[g_menu_kind].label);
-		text(dl, fs * 1.1f, x0 + 18.f * s, y0 + 12.f * s, col(240, 225, 190, 1), head);
+		char title[96]; std::snprintf(title, sizeof(title), "Pin objectives:  <  %s  >", g_kinds[g_menu_kind].label);
+		head(dl, fs * 1.1f, x0 + 18.f * s, y0 + 12.f * s, c_head(1), title);
+		title_rule(dl, x0 + 18.f * s, x0 + width - 18.f * s, y0 + 12.f * s + row * 1.1f, s);
 		{
 			const bool on = g_kinds[g_menu_kind].shown;
 			const char *state = on ? "on compass" : "hidden";
 			const ImVec2 ts = text_size(fs * 0.9f, state);
-			text(dl, fs * 0.9f, x0 + width - ts.x - 22.f * s, y0 + 14.f * s, on ? col(150, 210, 140, 0.95f) : col(200, 120, 100, 0.95f), state);
+			text(dl, fs * 0.9f, x0 + width - ts.x - 22.f * s, y0 + 14.f * s, on ? col(170, 190, 130, 0.95f) : col(190, 110, 90, 0.95f), state);
 		}
 		float y = y0 + 12.f * s + row * 1.4f;
 		if (items.empty())
 		{
-			text(dl, fs, x0 + 18.f * s, y, col(180, 170, 150, 0.9f), "None yet (coming in a later build)");
+			text(dl, fs, x0 + 18.f * s, y, c_dim(0.9f), "None yet (coming in a later build)");
 			if (std::strcmp(g_kinds[g_menu_kind].id, "quest") == 0)
 				text(dl, fs * 0.9f, x0 + 18.f * s, y + row, col(160, 150, 130, 0.9f), "D-pad left / right: other pages (Bonfires, ...)");
 		}
@@ -915,14 +1004,18 @@ namespace
 		for (int k = g_menu_top; k < count && k < g_menu_top + rows; ++k)
 		{
 			const Marker &m = g_markers[items[k]];
-			if (k == g_menu_sel) dl->AddRectFilled({ x0 + 8.f * s, y - 3.f * s }, { x0 + width - 8.f * s, y + row - 5.f * s }, col(200, 160, 90, 0.28f), 3.f * s, 0);
+			if (k == g_menu_sel)
+			{
+				dl->AddRectFilled({ x0 + 8.f * s, y - 3.f * s }, { x0 + width - 8.f * s, y + row - 5.f * s }, col(200, 170, 100, 0.16f));
+				dl->AddRectFilled({ x0 + 8.f * s, y - 3.f * s }, { x0 + 8.f * s + std::max(2.f, 2.f * s), y + row - 5.f * s }, c_line());
+			}
 			icon(dl, m, x0 + 24.f * s, y + fs * 0.55f, 5.f * s, m.pinned ? 1.f : 0.55f, m.pinned, false);
 			const bool absent = items[k] < int(g_npc_here.size()) && g_npc_here[items[k]] == 0;
-			text(dl, fs, x0 + 40.f * s, y, m.pinned ? col(255, 225, 140, 1) : absent ? col(150, 145, 135, 0.7f) : col(230, 222, 205, 0.95f), m.name.c_str());
+			text(dl, fs, x0 + 40.f * s, y, m.pinned ? c_gold(1) : absent ? col(150, 145, 135, 0.7f) : c_text(), m.name.c_str());
 			{
 				const ImVec2 ts = text_size(fs, m.name.c_str());
 				float tx = x0 + 46.f * s + ts.x;
-				if (m.pinned) { text(dl, fs * 0.8f, tx, y + fs * 0.1f, col(255, 210, 80, 0.9f), "pinned"); tx += text_size(fs * 0.8f, "pinned").x + 6.f * s; }
+				if (m.pinned) { text(dl, fs * 0.8f, tx, y + fs * 0.1f, c_gold(0.9f), "pinned"); tx += text_size(fs * 0.8f, "pinned").x + 6.f * s; }
 				if (absent) text(dl, fs * 0.8f, tx, y + fs * 0.1f, col(150, 145, 135, 0.8f), "(not here)");
 			}
 			if (hp)
@@ -930,16 +1023,16 @@ namespace
 				const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
 				char d[32]; std::snprintf(d, sizeof(d), "%.0f m", std::sqrt(dx * dx + dy * dy + dz * dz));
 				const ImVec2 ts = text_size(fs, d);
-				text(dl, fs, x0 + width - ts.x - 22.f * s, y, col(200, 190, 170, 0.9f), d);
+				text(dl, fs, x0 + width - ts.x - 22.f * s, y, c_dim(0.9f), d);
 			}
 			y += row;
 		}
 		if (two_hint_lines)
 		{
-			text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.9f, col(190, 180, 160, 0.85f), hint1);
-			text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, col(190, 180, 160, 0.85f), hint2);
+			text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.9f, c_dim(0.8f), hint1);
+			text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, c_dim(0.8f), hint2);
 		}
-		else text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, col(190, 180, 160, 0.85f), hint);
+		else text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, c_dim(0.8f), hint);
 	}
 
 	// ---------- ReShade callbacks ----------
@@ -989,6 +1082,7 @@ namespace
 	void on_overlay(reshade::api::effect_runtime *rt)
 	{
 		g_rt = rt;
+		fonts::update(rt, g_self, ImGui::GetIO().DisplaySize.y);
 		if (!g_started)
 		{
 			wchar_t path[MAX_PATH];
@@ -1062,6 +1156,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
 		if (!reshade::register_addon(module))
 			return FALSE;
 		reshade::register_event<reshade::addon_event::reshade_overlay>(on_overlay);
+		reshade::register_event<reshade::addon_event::destroy_effect_runtime>(fonts::release);
 		reshade::register_overlay(nullptr, on_settings);
 		break;
 	case DLL_PROCESS_DETACH:
