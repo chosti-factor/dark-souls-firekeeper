@@ -26,6 +26,9 @@ namespace character
 	// Deep search for an NPC who stands at spot but wasn't found among the loaded characters (logged; the
 	// scan then also collects what it finds). Runs once on the character thread.
 	void look_for(const std::string &name, const Vec3 &spot);
+	// Build 7d probe: write the loaded character at each NPC spot to FirekeeperCompass-npcdump-1/2.txt
+	// (30 s apart), once per session; the first call sets the spots.
+	void dump_npc_spots(const std::vector<std::pair<std::string, Vec3>> &spots);
 
 	// base = "...\FirekeeperCompass"; reads -effects.tsv and -equipment.tsv written by Firekeeper.
 	void start(const std::wstring &base);

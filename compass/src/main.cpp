@@ -528,6 +528,16 @@ namespace
 		Vec3 p; if (!probe::live_position(p)) return;
 		const character::Live live = character::live_characters();
 		if (!live.ready) return;
+		{
+			static bool asked = false; // build 7d probe: every NPC spot, dumped by the character thread
+			if (!asked)
+			{
+				std::vector<std::pair<std::string, Vec3>> spots;
+				for (const Marker &m : g_markers) if (m.kind == "npc" || m.kind == "merchant") spots.push_back({ m.name, m.pos });
+				character::dump_npc_spots(spots);
+				asked = true;
+			}
+		}
 		for (int i = 0; i < int(g_markers.size()); ++i)
 		{
 			const Marker &m = g_markers[i];
@@ -595,7 +605,7 @@ namespace
 	double g_route_next = 0, g_route_next_log = 0;
 	std::string g_route_logged;
 
-	// Pins you reach unpin themselves: within 2 m in x, y and z alike (user, 2026-12-19; TODO "Test build 7b").
+	// Pins you reach unpin themselves: within 1 m in x, y and z alike (user, 2026-12-19: 2 m in 7b, 1 m from 7d).
 	void unpin_reached()
 	{
 		Vec3 p;
@@ -603,7 +613,7 @@ namespace
 		for (int i : std::vector<int>(g_pin_order))
 		{
 			const Vec3 &m = g_markers[i].pos;
-			if (std::fabs(m.x - p.x) <= 2.f && std::fabs(m.y - p.y) <= 2.f && std::fabs(m.z - p.z) <= 2.f)
+			if (std::fabs(m.x - p.x) <= 1.f && std::fabs(m.y - p.y) <= 1.f && std::fabs(m.z - p.z) <= 1.f)
 			{
 				char msg[240];
 				std::snprintf(msg, sizeof(msg), "Reached %s (dx %.1f, dy %.1f, dz %.1f): unpinning", g_markers[i].name.c_str(), m.x - p.x, m.y - p.y, m.z - p.z);

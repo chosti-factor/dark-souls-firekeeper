@@ -70,6 +70,36 @@ namespace route
 			return true;
 		}
 
+		// The goal's triangle: only floors at the goal's own level (centroid within 4 m up or down), the one
+		// under it or else the nearest across within 10 m. 7c: the nearest within 30 m in 3D was the
+		// player's floor 20 m above an entrance with no navmesh at its height, and the line led nowhere.
+		int locate_level(const Vec3 &p)
+		{
+			int best = -1; float best_d = 1e9f;
+			const int r = int(std::ceil(10.f / GRID));
+			const int gx = int(std::floor(p.x / GRID)), gz = int(std::floor(p.z / GRID));
+			for (int dz = -r; dz <= r; ++dz)
+				for (int dx = -r; dx <= r; ++dx)
+				{
+					const auto it = g_grid.find(key(gx + dx, gz + dz));
+					if (it == g_grid.end()) continue;
+					for (uint32_t t : it->second)
+					{
+						float h, d;
+						if (height_in(t, p, h) && std::fabs(h - p.y) <= 4.f) d = std::fabs(h - p.y) * 0.1f;
+						else
+						{
+							if (std::fabs(g_cent[t].y - p.y) > 4.f) continue;
+							const float x = g_cent[t].x - p.x, z = g_cent[t].z - p.z;
+							d = 1.f + std::sqrt(x * x + z * z);
+							if (d > 11.f) continue;
+						}
+						if (d < best_d) { best_d = d; best = int(t); }
+					}
+				}
+			return best;
+		}
+
 		// The triangle under p (floor from p.y - below to p.y + above), else the nearest centroid within reach.
 		int locate(const Vec3 &p, float below, float above, float reach)
 		{
@@ -218,13 +248,16 @@ namespace route
 		g_searching = false;
 		if (!g_loaded) return false;
 		const int s = locate(start, 3.f, 2.f, 6.f);
-		const int e = locate(goal, 4.f, 3.f, 30.f);
-		char msg[200];
+		const int e = locate_level(goal);
+		char msg[240];
 		if (s < 0 || e < 0)
 		{
-			std::snprintf(msg, sizeof(msg), "Route: %s not near the navmesh (you %.1f %.1f %.1f, goal %.1f %.1f %.1f)",
-				s < 0 ? "you are" : "the goal is", start.x, start.y, start.z, goal.x, goal.y, goal.z);
+			if (s < 0)
+				std::snprintf(msg, sizeof(msg), "Route: you are not near the navmesh (%.1f %.1f %.1f)", start.x, start.y, start.z);
+			else
+				std::snprintf(msg, sizeof(msg), "Route: no walkable floor within 10 m of the objective at its height (%.1f %.1f %.1f): no line", goal.x, goal.y, goal.z);
 			g_status = msg;
+			if (e < 0) { g_points.clear(); g_length = 0; } // never keep a line that leads elsewhere
 			return false;
 		}
 		g_start = s; g_goal = e; g_start_p = start; g_goal_p = goal;

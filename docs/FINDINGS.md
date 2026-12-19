@@ -319,6 +319,12 @@ addresses (a few days, a guess) and format readers.
   levels; a first version also mislaid the portals by one and sent every route up to a gate at 209 m).
   Speed in the add-on (C++ harness): Firelink -> Lost Izalith 1789 m, 46,654 triangles searched, 2.8 ms
   in all, at most 0.4 ms per frame (6000 steps a frame).
+- **Objectives off the navmesh (measured 2026-12-19 after the 7c test).** With no navmesh within 10 m at
+  their own height: 20 of 50 area entrances (collision-only crossings, e.g. "Darkroot Garden / Undead
+  Parish" under the Parish courtyards), 5 of 420 items, 4 bosses (Four Kings, Taurus Demon, Moonlight
+  Butterfly, Manus at 10 m), Nito, Kaathe, the Four Kings bonfire. 7c picked the nearest triangle within
+  30 m in 3D as the goal, which was the player's floor 20 m above; from 7d the goal must be on the
+  objective's level (4 m up/down, 10 m across) or there is no line.
 
 ## Character panel
 
