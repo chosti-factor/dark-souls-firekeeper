@@ -1,5 +1,7 @@
 # TODO: Firekeeper Compass
 
+Findings (formats, memory, marker sources, design reasons) are in [RESEARCH.md](RESEARCH.md); this file holds the tests.
+
 The compass is a ReShade add-on (`compass/`) that draws a compass bar with markers, a pin list
 and an objectives list. Firekeeper writes the marker list from the game's files
 (`python -m firekeeper.compass "<game folder>"` → `FirekeeperCompass-markers.tsv`).
