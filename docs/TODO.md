@@ -286,6 +286,10 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
    that grid, approximate: ladders, drops and elevators would fail; or on the game's navmesh, a new format)
    = 1-2 days more. Best in a fresh session (the Havok session's brief style). Earlier estimate "3-6 weeks"
    (2026-12-18, FINDINGS "Compass design") was before the collision shapes could be read.
+   2026-12-19 (pathfinding session): the game's navmesh files decoded and measured (FINDINGS "File
+   formats" NVM / MCP / MCG, "Minimap"); they beat the grid. Build 7 planned (RESEARCH "Minimap", route):
+   offline export + route previews ~0.5 day, add-on A* + drawing ~0.5-1 day, then one test round.
+   Waits for the user's yes.
 6b. Look and style = test build 6 (built 2026-12-19, see its test table). Chosen from the mockup: option C,
    then changed by the user to option B fonts (Cinzel for headings, compass letters and the area name;
    EB Garamond for body text) as they're bundled with the add-on;

@@ -47,15 +47,21 @@ Questions not settled yet, with what is known and what would settle each. Settle
 - **5b fixes** (measured offline, not seen in game): minimap 35 px higher, seams, one entrance per crossing,
   panel layout, NPC presence (TODO "Test build 5b").
 - **Character facing** for the arrow: not found in memory (PlayerIns rotation); the arrow shows the camera.
-- **Route to the objective (later, not built).** How it would go, after Wayfarer's road graph (idea only):
-  walkable cells from `-minimap.bin` (a floor and its neighbour within ~0.6 m up, any drop down to ~4 m
-  one way); coarse nodes every ~8 m (one per block, on a floor), linked with the walking cost between them
-  by a local search on the fine cells; A* on the coarse graph toward the first pin, refined near the player,
-  redone when you leave the line. Fails where the floors don't connect: ladders, lifts, elevators, warps,
-  doors that are walls in collision. Those need the game's navigation data (each map folder has `<map>.nvmbnd.dcx`,
-  `.mcg`, `.mcp` and a text `.nvmdump`; 18 map folders have the nvmbnd/mcg/mcp set (counted 2026-12-19; m10_01: mcg 22.8 KB, mcp 5.0 KB, nvmdump 19.9 KB); formats not decoded; 6d logs the navmesh classes and objects in memory; the mcg/mcp pair is assumed to be the
-  navmesh's room graph) or hand-made links (ladder objects from the map files could give some). 1–2 days, plus the
-  navmesh if needed.
+- **Route to the objective (planned as build 7, waits for the user's yes).** The game's navmesh beats a grid
+  search on our floors (FINDINGS "Minimap": it covers everywhere players walk, has triangle neighbours and
+  a gate graph; formats in FINDINGS "File formats"). Plan: Firekeeper writes `FirekeeperCompass-route.bin`
+  (every navmesh triangle in world space with its neighbours, links between navmeshes from the MCG gate
+  triangle lists, links between maps from our area entrances); the add-on runs A* over triangles from the
+  player's triangle to the pinned objective's, smooths it (string pulling), draws it on the minimap and
+  points the compass at the next bend; redone every second or when you stray 3 m. The earlier idea (grid
+  A* on the 1 m floor cells after Wayfarer's road graph) stays the fallback for the few objectives off the
+  navmesh. Open, settled by offline route previews before the test build:
+  - Do ladders, lifts and doors connect? (Each map's MCG graph is one piece, so assumed yes for ladders;
+    lifts and doors unknown.) What do the triangle flags and the 231 very costly MCG edges mean?
+  - Map-to-map links: 22 of 50 area entrances are more than 2 m from a navmesh; link them to the nearest
+    triangle each side (assumed within ~6 m).
+  - The game's AI navmeshes may leave out player-only paths (ladders enemies never use, illusory walls,
+    jumps): the previews and the test will show.
 
 ## Look and style (build 6, decided; see FINDINGS "Look and style")
 - **Verdicts open:** sharpness at 4K, icon readability, effect wording for what's worn (build 6: "looks
