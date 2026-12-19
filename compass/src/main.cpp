@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -25,6 +26,7 @@
 #include "input.hpp"
 #include "minimap.hpp"
 #include "probe.hpp"
+#include "route.hpp"
 
 extern "C" __declspec(dllexport) const char *NAME = "Firekeeper Compass";
 extern "C" __declspec(dllexport) const char *DESCRIPTION = "Compass bar with bonfire markers and pinned objectives for Dark Souls Remastered. Back (controller) or F7 opens the Atlas (pick places to pin).";
@@ -45,7 +47,8 @@ namespace
 	int g_max_markers = 6, g_max_per_kind = 2; // total on the bar, and per kind
 	float g_item_range = 40.f; // items are many: shown only this close
 	// Minimap (bottom right): my picks for test build 5a.
-	bool g_show_minimap = true, g_minimap_north_up = false;
+	bool g_show_minimap = true, g_minimap_north_up = false, g_show_route = true;
+	int g_route_pin = -1; // the pin the current route leads to (build 7)
 	float g_minimap_range = 40.f, g_minimap_alpha = 0.9f, g_minimap_size = 1.f;
 
 	struct Kind { const char *id; const char *label; bool shown; };
@@ -110,6 +113,7 @@ namespace
 	{
 		load_areas();
 		probe::note(minimap::load(g_base_path + L"-minimap.bin").c_str());
+		probe::note(route::load(g_base_path + L"-route.bin").c_str());
 		std::ifstream in(g_base_path + L"-markers.tsv");
 		std::string line;
 		while (std::getline(in, line))
@@ -356,6 +360,20 @@ namespace
 		Vec3 p;
 		if (probe::live_position(p))
 		{
+			// The route's way (10 m ahead along it): a gold chevron on the bar's lower edge.
+			float off; Vec3 ahead;
+			if (g_show_route && g_route_pin >= 0 && !g_pin_order.empty() && g_route_pin == g_pin_order.front() && route::follow(p, 10.f, off, ahead))
+			{
+				const float dx = ahead.x - p.x, dz = ahead.z - p.z;
+				if (dx * dx + dz * dz > 1.f)
+				{
+					const float r = wrap180(std::atan2(dx, dz) * 57.29578f - heading);
+					const float x = cx + std::clamp(r, -span * 0.5f, span * 0.5f) / (span * 0.5f) * half, y = top + h + 3.f * s;
+					const float hw = 7.f * s;
+					dl->AddTriangleFilled({ x - hw, y + hw }, { x + hw, y + hw }, { x, y }, c_gold(0.95f));
+					dl->AddTriangle({ x - hw, y + hw }, { x + hw, y + hw }, { x, y }, col(40, 25, 5, 0.9f), 1.f * s);
+				}
+			}
 			std::vector<Shown> shown;
 			const character::Live live = character::live_characters();
 			for (int i = 0; i < int(g_markers.size()); ++i)
@@ -570,6 +588,73 @@ namespace
 		return best < 20.f ? map : -1;
 	}
 
+	// ---------- route to the first pin (build 7) ----------
+	// A new search when the first pin changes, when you stray 4 m from the line, and every 5 s anyway
+	// (lifts and falls move you without walking). The search runs a little every frame (route.cpp).
+	double g_route_next = 0, g_route_next_log = 0;
+	std::string g_route_logged;
+
+	void update_route()
+	{
+		if (!route::loaded()) return;
+		const double now = ImGui::GetTime();
+		if (route::update())
+		{
+			const std::string &st = route::status();
+			probe::note(st.c_str());
+			g_route_logged = st;
+		}
+		Vec3 p;
+		const int pin = g_pin_order.empty() || !g_show_route ? -1 : g_pin_order.front();
+		if (pin < 0 || !probe::live_position(p)) { g_route_pin = -1; return; }
+		float off = 1e9f; Vec3 ahead;
+		const bool have = route::follow(p, 10.f, off, ahead);
+		const bool changed = pin != g_route_pin;
+		if (route::searching() && !changed) return;
+		if (changed || now >= g_route_next || (have && off > 4.f && now >= g_route_next - 4.0))
+		{
+			const bool ok = route::request(p, g_markers[pin].pos);
+			g_route_pin = pin;
+			g_route_next = now + (ok ? 5.0 : 3.0);
+			if (changed) probe::note(("Route: searching to '" + g_markers[pin].name + "'").c_str());
+			if (!ok && (route::status() != g_route_logged || now >= g_route_next_log))
+			{
+				probe::note(route::status().c_str());
+				g_route_logged = route::status();
+				g_route_next_log = now + 30.0;
+			}
+		}
+	}
+
+	// The route on the minimap: a gold line, clipped to the disc; parts far above or below are dimmer.
+	int draw_route_on_map(ImDrawList *dl, const Vec3 &p, float range, float op, float s, const std::function<ImVec2(float, float)> &to_screen)
+	{
+		if (g_route_pin < 0 || g_pin_order.empty() || g_route_pin != g_pin_order.front()) return 0;
+		const std::vector<Vec3> &pts = route::points();
+		int drawn = 0;
+		for (size_t i = 0; i + 1 < pts.size(); ++i)
+		{
+			float ax = pts[i].x - p.x, az = pts[i].z - p.z, bx = pts[i + 1].x - p.x, bz = pts[i + 1].z - p.z;
+			// Clip the segment to the circle of radius r (parametric).
+			const float r = range * 0.97f, vx = bx - ax, vz = bz - az;
+			const float A = vx * vx + vz * vz, B = 2 * (ax * vx + az * vz), C = ax * ax + az * az - r * r;
+			float t0 = 0, t1 = 1;
+			if (A < 1e-6f) continue;
+			const float disc = B * B - 4 * A * C;
+			if (disc <= 0) continue;
+			const float sq = std::sqrt(disc), u0 = (-B - sq) / (2 * A), u1 = (-B + sq) / (2 * A);
+			t0 = std::max(t0, u0); t1 = std::min(t1, u1);
+			if (t0 >= t1) continue;
+			const float dy = std::max(std::fabs(pts[i].y - p.y), std::fabs(pts[i + 1].y - p.y));
+			const float a = (dy > 10.f ? 0.45f : 1.f) * std::max(op, 0.6f);
+			const ImVec2 s0 = to_screen(ax + vx * t0, az + vz * t0), s1 = to_screen(ax + vx * t1, az + vz * t1);
+			dl->AddLine(s0, s1, col(30, 20, 5, 0.8f * a), 5.f * s);
+			dl->AddLine(s0, s1, c_gold(a), 2.5f * s);
+			++drawn;
+		}
+		return drawn;
+	}
+
 	void draw_minimap(const ProbeView &v)
 	{
 		if (!g_show_minimap || !minimap::loaded()) return;
@@ -694,6 +779,8 @@ namespace
 				}
 			}
 
+		const int route_segments = draw_route_on_map(dl, p, range, op, s, to_screen);
+
 		// Markers on the disc (same kinds and rules as the bar), then the pinned objectives.
 		const character::Live live = character::live_characters();
 		int markers = 0;
@@ -800,8 +887,10 @@ namespace
 			if (under > 1e8f) std::snprintf(floor_note, sizeof(floor_note), "no floor under you");
 			else std::snprintf(floor_note, sizeof(floor_note), "floor %.1f m under you", under);
 			char msg[400];
-			std::snprintf(msg, sizeof(msg), "Minimap: map %s, %d cells drawn + %d above, %s, %d markers, %s, %.2f ms",
-				minimap::map_name(g_mm_map), drawn, above, floor_note, markers, pin_note.c_str(), ms);
+			float off = -1; Vec3 ahead;
+			if (!route::follow(p, 10.f, off, ahead)) off = -1;
+			std::snprintf(msg, sizeof(msg), "Minimap: map %s, %d cells drawn + %d above, %s, %d markers, %s, route %d segments on the map (%.0f m to go by path, %.1f m off the line), %.2f ms",
+				minimap::map_name(g_mm_map), drawn, above, floor_note, markers, pin_note.c_str(), route_segments, route::length(), off, ms);
 			probe::note(msg);
 			g_mm_next_log = now + 10.0;
 		}
@@ -1080,6 +1169,7 @@ namespace
 		reshade::get_config_value(rt, "FirekeeperCompass", "MaxPerKind", g_max_per_kind);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ItemRange", g_item_range);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ShowMinimap", g_show_minimap);
+		reshade::get_config_value(rt, "FirekeeperCompass", "ShowRoute", g_show_route);
 		reshade::get_config_value(rt, "FirekeeperCompass", "MinimapNorthUp", g_minimap_north_up);
 		reshade::get_config_value(rt, "FirekeeperCompass", "MinimapRange", g_minimap_range);
 		reshade::get_config_value(rt, "FirekeeperCompass", "MinimapOpacity", g_minimap_alpha);
@@ -1101,6 +1191,7 @@ namespace
 		reshade::set_config_value(rt, "FirekeeperCompass", "MaxPerKind", g_max_per_kind);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ItemRange", g_item_range);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ShowMinimap", g_show_minimap);
+		reshade::set_config_value(rt, "FirekeeperCompass", "ShowRoute", g_show_route);
 		reshade::set_config_value(rt, "FirekeeperCompass", "MinimapNorthUp", g_minimap_north_up);
 		reshade::set_config_value(rt, "FirekeeperCompass", "MinimapRange", g_minimap_range);
 		reshade::set_config_value(rt, "FirekeeperCompass", "MinimapOpacity", g_minimap_alpha);
@@ -1137,6 +1228,7 @@ namespace
 		}
 		if (!hidden)
 		{
+			update_route();
 			if (g_show_bar) draw_compass(v);
 			draw_minimap(v);
 			draw_objectives();
@@ -1162,6 +1254,7 @@ namespace
 		changed |= ImGui::Checkbox("Show farther markers as small grey icons", &g_show_far_grey);
 		changed |= ImGui::Checkbox("Show minimap (bottom right)", &g_show_minimap);
 		changed |= ImGui::Checkbox("Minimap: north up (off = turns with the camera)", &g_minimap_north_up);
+		changed |= ImGui::Checkbox("Show the route to the first pinned objective (minimap line, compass chevron)", &g_show_route);
 		changed |= ImGui::SliderFloat("Minimap range (m)", &g_minimap_range, 20.f, 100.f, "%.0f", 0);
 		changed |= ImGui::SliderFloat("Minimap size", &g_minimap_size, 0.5f, 2.f, "%.2f", 0);
 		changed |= ImGui::SliderFloat("Minimap opacity", &g_minimap_alpha, 0.2f, 1.f, "%.2f", 0);

@@ -836,6 +836,9 @@ if __name__ == "__main__":
     surfaces = ground_surfaces(data)
     cells, floors = write_minimap(data, game_dir / "FirekeeperCompass-minimap.bin", surfaces)
     print(f"Wrote the minimap: {cells} cells, {floors} floors")
+    from . import route
+    tris, links = route.write_route(route.build(game_dir, data.maps), game_dir / "FirekeeperCompass-route.bin")
+    print(f"Wrote the route graph: {tris} navmesh triangles, {links} links")
     print(f"Wrote {write_areas(data, game_dir / 'FirekeeperCompass-areas.tsv', surfaces)} area cells, "
           f"{write_effects(data, game_dir / 'FirekeeperCompass-effects.tsv')} effects, "
           f"{write_equipment(data, game_dir / 'FirekeeperCompass-equipment.tsv')} equipment weights")

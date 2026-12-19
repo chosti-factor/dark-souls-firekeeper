@@ -307,6 +307,18 @@ addresses (a few days, a guess) and format readers.
   gate graph. Maps link only through our area entrances. The game's live navmesh objects are in memory
   too (6d probe: NvmMan at exe+1C7E368, WorldNvmManImpl at exe+1C81FD0, 108 NvmResCap in m10_01), but the
   files hold everything, so the route doesn't read memory.
+- **The route graph (build 7, measured offline 2026-12-19).** Navmesh room i = the map's i-th MSB navmesh
+  part (102 rooms = 102 parts in m10_01; boxes match); 6 navmesh files in m10_01 have no part (unused).
+  Links: neighbours inside a navmesh; seams (open edges of two navmeshes, any maps, whose ends lie within
+  0.6 m); the MCG gates (a node's triangles in each room it joins, through the node's position; gates over
+  40 m dropped, one of 297 m in Oolacile). Result: 80,771 triangles, 221,332 links, one piece holding
+  every Lordran map; apart: the Asylum (reached by the crow) and a few scraps. Seams found between 17 map
+  pairs, all among the pairs the game loads together. A* over triangles (cost = path through portal
+  middles), then string pulling (the simple funnel) in xz, cut wherever the path climbed or dropped 5 m
+  and at gates (stacked floors overlap in xz: without the cut the line went straight through Blighttown's
+  levels; a first version also mislaid the portals by one and sent every route up to a gate at 209 m).
+  Speed in the add-on (C++ harness): Firelink -> Lost Izalith 1789 m, 46,654 triangles searched, 2.8 ms
+  in all, at most 0.4 ms per frame (6000 steps a frame).
 
 ## Character panel
 

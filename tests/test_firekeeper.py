@@ -266,3 +266,46 @@ class EntrancePairs(unittest.TestCase):
         self.assertEqual([n for _, n, _, _ in out], ["Sen's Fortress / Undead Parish", "Royal Wood (from Sanctuary Garden)",
                                                    "Undead Parish (from Sen's Fortress)"])
         self.assertAlmostEqual(out[0][3][1], 14.85)
+
+
+class NavigationFormats(unittest.TestCase):
+    """The game's navmesh files (FINDINGS "File formats" NVM / MCP / MCG) and the route smoothing."""
+
+    def test_nvm_roundtrip(self):
+        import struct
+        from firekeeper.formats import nvm
+        verts = [(0, 0, 0), (1, 0, 0), (0, 0, 1), (1, 0, 1)]
+        tris = [(0, 2, 1, -1, 1, -1, 0), (1, 2, 3, 0, -1, -1, 0x40000000)]
+        head = struct.pack("<8I", 1, 4, 0x80, 2, 0x80 + 48, 0, 0, 0).ljust(0x80, b"\0")
+        data = head + b"".join(struct.pack("<3f", *v) for v in verts) + b"".join(struct.pack("<3I3iI", *t) for t in tris)
+        mesh = nvm.read_nvm(data)
+        self.assertEqual(mesh.triangles, [(0, 2, 1), (1, 2, 3)])
+        self.assertEqual(mesh.neighbours[1], (0, -1, -1))
+        self.assertEqual(mesh.flags[1], 0x40000000)
+
+    def test_mcp_and_mcg(self):
+        import struct
+        from firekeeper.formats import nvm
+        mcp = struct.pack("<4I", 2, 0, 1, 0x14) + struct.pack("<I", 7) + bytes([0, 0, 1, 10]) + \
+            struct.pack("<3I6f", 0, 1, 0x10, 0, 0, 0, 1, 1, 1)
+        rooms = nvm.read_mcp(mcp)
+        self.assertEqual((rooms[0].map_id, rooms[0].neighbours, rooms[0].box_max), ("m10_01_00_00", [7], (1, 1, 1)))
+        # one node, one edge: node 0 with neighbour 0 / edge 0; edge 0 -> 0 with triangle lists [3] and [4]
+        lists = struct.pack("<4I", 0, 0, 3, 4)  # at 0x18: node list, edge list, triangles a, triangles b
+        mcg = struct.pack("<6I", 1, 0, 1, 0x18 + 16, 1, 0x18 + 16 + 0x20) + lists + \
+            struct.pack("<I3fII", 1, 5, 6, 7, 0x18, 0x1C) + b"\0" * 8 + \
+            struct.pack("<7I", 0, 1, 0x20, 0, 1, 0x24, 2) + bytes([0, 0, 1, 10]) + struct.pack("<f", 12.5)
+        g = nvm.read_mcg(mcg)
+        self.assertEqual(g.nodes[0].position, (5, 6, 7))
+        e = g.edges[0]
+        self.assertEqual((e.triangles_a, e.triangles_b, e.room, e.cost), ([3], [4], 2, 12.5))
+
+    def test_funnel_turns_corners(self):
+        from firekeeper.route import _funnel
+        straight = [((0, 0, 0), (0, 0, 0))] + [((-1, 0, z), (1, 0, z)) for z in range(1, 10)] + [((0, 0, 10), (0, 0, 10))]
+        self.assertEqual(_funnel(straight), [(0, 0, 0), (0, 0, 10)])
+        for sign in (1, -1):
+            turn = [((0, 0, 0), (0, 0, 0))] + [((-1, 0, z), (1, 0, z)) for z in range(1, 5)] + \
+                [((sign, 0, 5), (sign, 0, 7))] + [((sign * x, 0, 5), (sign * x, 0, 7)) for x in range(2, 8)] + \
+                [((sign * 8, 0, 6), (sign * 8, 0, 6))]
+            self.assertEqual(_funnel(turn), [(0, 0, 0), (sign, 0, 5), (sign * 8, 0, 6)])

@@ -47,21 +47,15 @@ Questions not settled yet, with what is known and what would settle each. Settle
 - **5b fixes** (measured offline, not seen in game): minimap 35 px higher, seams, one entrance per crossing,
   panel layout, NPC presence (TODO "Test build 5b").
 - **Character facing** for the arrow: not found in memory (PlayerIns rotation); the arrow shows the camera.
-- **Route to the objective (planned as build 7, waits for the user's yes).** The game's navmesh beats a grid
-  search on our floors (FINDINGS "Minimap": it covers everywhere players walk, has triangle neighbours and
-  a gate graph; formats in FINDINGS "File formats"). Plan: Firekeeper writes `FirekeeperCompass-route.bin`
-  (every navmesh triangle in world space with its neighbours, links between navmeshes from the MCG gate
-  triangle lists, links between maps from our area entrances); the add-on runs A* over triangles from the
-  player's triangle to the pinned objective's, smooths it (string pulling), draws it on the minimap and
-  points the compass at the next bend; redone every second or when you stray 3 m. The earlier idea (grid
-  A* on the 1 m floor cells after Wayfarer's road graph) stays the fallback for the few objectives off the
-  navmesh. Open, settled by offline route previews before the test build:
-  - Do ladders, lifts and doors connect? (Each map's MCG graph is one piece, so assumed yes for ladders;
-    lifts and doors unknown.) What do the triangle flags and the 231 very costly MCG edges mean?
-  - Map-to-map links: 22 of 50 area entrances are more than 2 m from a navmesh; link them to the nearest
-    triangle each side (assumed within ~6 m).
-  - The game's AI navmeshes may leave out player-only paths (ladders enemies never use, illusory walls,
-    jumps): the previews and the test will show.
+- **Route to the objective (built as test build 7, not tested in game; TODO "Test build 7").** How it works
+  and what the offline previews showed: FINDINGS "Minimap". Open:
+  - Ladders: assumed linked (each map's MCG graph is one piece; Firelink's lift and Anor Londo's lifts come
+    out as gate links in the previews); not seen in game. Doors that are shut (walls in collision but not
+    in the navmesh?) and illusory walls: unknown.
+  - Triangle flags and the 231 very costly MCG edges: not decoded; the route ignores both.
+  - Warps come out as links where the two maps' navmeshes touch (the Painted World painting, the Oolacile
+    portal); the Asylum and the Abyss (Four Kings) have no link: no route there.
+  - The search measures path length only (no penalty for drops, enemies or fog walls).
 
 ## Look and style (build 6, decided; see FINDINGS "Look and style")
 - **Verdicts open:** sharpness at 4K, icon readability, effect wording for what's worn (build 6: "looks
