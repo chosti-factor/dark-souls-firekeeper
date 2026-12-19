@@ -100,7 +100,7 @@ what this exe gave.
 | vtable RVAs | PlayerIns 0x13251F0, WorldChrManImp 0x1328210, CameraMan 0x12EDF98, FieldArea 0x13387C8, PlayerGameData 0x13DD620, SpecialEffect 0x133F238, EquipGameData 0x13DA138, GameDataMan 0x13DBF70 | Measured |
 | Player | WorldChrManImp + 0x68 → PlayerIns | Measured |
 | Player position | FieldArea + 0x110 (x, y, z float; copies at +0x170/+0x180). It tracked walking and an elevator ride (y 28.5 → −60.6) and ended 0.8 m from the Firelink bonfire o0200 in m10_02's MSB; the start point matched m10_01's parts. A later route (Firelink → elevator → Parish/Burg) ended 1 m from m10_01's o0200_0005 (87.9, 15.0, 107.5), the same spot as m15_00's o0200_0000. Also at PlayerIns → +0x7B8 → +0x30 (learnt at runtime, still matched after 3 moves in both sessions) | Seen |
-| Any character's position | Same path as the player: ChrIns → +0x7B8 → +0x30 (learnt on the player, re-checked after moving) | Measured |
+| Any character's position | NOT the player's first path: build 6 read EnemyIns → +0x7B8 → +0x30 and got no character within 5 m of any NPC spot all session (nearest 100-220 m), while Siegmeyer and Andre stood 3-10 m from the player (seen in two clips). Build 6b collects every path from PlayerIns (2 pointer steps) that holds the player's position and picks, for EnemyIns, the one that puts the most characters on a collision floor (minimap file) at distinct spots; logged as `Characters' position path` | Measured wrong (6); 6b not yet tested |
 | Camera | Matrix at CameraMan + 0x30; forward = row 2; heading = atan2(m[8], m[10]). 10 of 10 running samples agreed (build 1b). Only 2 rigid matrices live under CameraMan: +0x30 and DbgCamera + 0x10 (translation (0, 4, −8), likely a local orbit offset). 57 objects of 10 camera classes were on the heap; ChrCam + 0x140 also has the heading in row 2 (205 of 220 samples) but follows the character's facing, not the camera (see the dead end below) | Seen |
 | Game menu open | MenuMan + 0x50 ≠ 0 (0 in game, 8 = Start menu; 2 and 5 seen in other menus). Found by learning at runtime: on Start or Esc presses, 4-byte fields of MenuMan, GameMan, FadeMan and FrpgMenuSys (0x1000 bytes each) were compared with their in-game values (taken 3 s after each load); a field that moved within 0.7 s of a press on ≥ 2 openings, came back ≥ 2 times and rarely changed otherwise won. +0x50 moved on 5 of 5 presses, 23 changes in a 13-minute session. Which other menus (bonfire, shop, talk) set it: see RESEARCH. Fallback if it ever fails: RTTI menu classes (MenuMan, FrpgMenuDlgStartTab, …Inventory, NowLoading, FadeMan, InGameMenuStep…) | Seen |
 | Loading screens | Position unreadable for ~0.5 s, then 0,0,0, then a new PlayerIns. The player is ready before the loading screen ends (the compass showed early "during loading screens with the bonfire in the corner"), so after a load the compass waits until you move 0.5 m or turn the camera (or 60 s), from a reference taken 1 s after the new player object | Seen |
@@ -333,15 +333,23 @@ shows only while the pin list is open, to its left (player).
   (create_resource + create_resource_view); text is drawn as AddImage quads with the view's handle as the
   ImTextureID. A request uses the smallest baked size at least as big (slight scale down). Until the
   texture exists, or if anything fails, text uses ReShade's font, and the log says which fonts loaded.
-  That ReShade draws our texture in the HUD's draw list is assumed (its add-on docs); not yet seen.
+  ReShade draws our texture in the HUD's draw list: seen in game (build 6, "looks good"; log: atlas
+  2048x752 at 4K, both fonts loaded). GDI's GetKerningPairs found 0 pairs in both fonts (measured): they
+  keep kerning in OpenType GPOS, which GDI doesn't read, so text is drawn without kerning.
 - **Look (from the mockup):** text #e9dfc8, headings #d8c79a, lines #8a7444, pinned gold #c9a85a, panels
   rgba(6,5,4,.88 → .78) with square corners, a soft dark halo and 1 px gold lines top and bottom, a faint rule
   under titles; the compass bar near-black fading at both ends with a gold hairline that fades too; the
   minimap rim 2 px gold, a dark 3 px gap, 1 px gold. Icons drawn as shapes from the mockup's SVGs (24 units,
-  sz ≈ 8 units): coiled sword in a flame, bone skull, arch with haze, hooded figure, coin pouch, glowing
+  sz ≈ 8 units): coiled sword in a flame (replaced by the old flame in 6b), bone skull, arch with haze, hooded figure, coin pouch, glowing
   dot, archway outline; quest objectives a gold ring. No game art.
 - **Layout:** the character panel was already left of the pin list with level tops (build 5b), as the
-  user asked; build 6 keeps it.
+  user asked; build 6 keeps it. After build 6 the user asked for the Objectives and character text to be as
+  big as the middle list's rows: 19 px at 1080p everywhere (6b).
+- **Names (user, 2026-12-19):** top right = **Objectives** (what you pinned, always on screen); the middle
+  list opened with Back = **Atlas** (every known place by kind, to pin from); left of it = the **character
+  window**. Older docs say "pin list" for the Atlas.
+- **Bonfire icon:** the old flame (orange teardrop, pale core) is back; the user found the coiled-sword
+  icon worse (6b).
 
 ## Merging
 

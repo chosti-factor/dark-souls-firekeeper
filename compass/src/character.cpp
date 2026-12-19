@@ -12,6 +12,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdarg>
 #include <chrono>
@@ -26,6 +27,7 @@
 #include <unordered_map>
 #include "character.hpp"
 #include "memory.hpp"
+#include "minimap.hpp"
 #include "probe.hpp"
 
 namespace
@@ -385,6 +387,18 @@ namespace
 	// EnemyIns objects: collected from WorldChrManImp, two pointer steps deep.
 	uintptr_t g_vt_enemy = 0;
 	std::vector<size_t> g_pos_path; size_t g_pos_off = 0; bool g_pos_learnt = false; int g_pos_checks = 0;
+	// Every path from PlayerIns that holds the player's position. Build 6 used only the first (+0x7B8 +0x30),
+	// and on EnemyIns that reads something else: every NPC spot came out empty, 100-220 m from any character,
+	// with Siegmeyer and Andre standing next to the player (clips 2026-12-19). The characters' path is chosen
+	// among these by which one stands the most characters on a floor.
+	struct PosPath { std::vector<size_t> path; size_t off; };
+	std::vector<PosPath> g_pos_cands;
+	int g_enemy_path = -1, g_enemy_score = -1; // index into g_pos_cands
+	std::string path_name(const PosPath &c)
+	{
+		std::string ps = "PlayerIns"; for (size_t x : c.path) { char t[24]; std::snprintf(t, sizeof(t), "->+0x%zX", x); ps += t; }
+		char t[24]; std::snprintf(t, sizeof(t), " +0x%zX", c.off); return ps + t;
+	}
 	Vec3 g_pos_learnt_at;
 	std::mutex g_live_lock; character::Live g_live;
 	double g_next_enemy_scan = 0;
@@ -407,10 +421,16 @@ namespace
 			{
 				const bool ok = read_path(g_player, g_pos_path, g_pos_off, q) && std::fabs(q.x - p.x) + std::fabs(q.y - p.y) + std::fabs(q.z - p.z) < 0.3f;
 				logf("Character position path check %d after moving: %s", g_pos_checks + 1, ok ? "still matches" : "NO MATCH, learning again");
-				if (!ok) g_pos_learnt = false; else { ++g_pos_checks; g_pos_learnt_at = p; }
+				// Drop the candidates that no longer hold the player's position.
+				const size_t before = g_pos_cands.size();
+				std::erase_if(g_pos_cands, [&](const PosPath &c) { Vec3 r; return !(read_path(g_player, c.path, c.off, r) && std::fabs(r.x - p.x) + std::fabs(r.y - p.y) + std::fabs(r.z - p.z) < 0.3f); });
+				if (g_pos_cands.size() != before) { logf("Character position paths: %zu of %zu still match after moving", g_pos_cands.size(), before); g_enemy_path = -1; }
+				if (g_pos_cands.empty()) { g_pos_learnt = false; g_enemy_path = -1; }
+				else { ++g_pos_checks; g_pos_learnt_at = p; g_pos_path = g_pos_cands[0].path; g_pos_off = g_pos_cands[0].off; (void)ok; }
 			}
 			return;
 		}
+		g_pos_cands.clear();
 		struct Item { uintptr_t at; std::vector<size_t> path; };
 		std::vector<Item> layer = { { g_player, {} } };
 		std::set<uintptr_t> seen;
@@ -425,13 +445,9 @@ namespace
 				for (size_t o = 0; o + 12 <= size; o += 4)
 				{
 					Vec3 q; std::memcpy(&q, &b[o], 12);
-					if (std::fabs(q.x - p.x) + std::fabs(q.y - p.y) + std::fabs(q.z - p.z) < 0.05f && std::fabs(p.x) + std::fabs(p.z) > 1.f)
-					{
-						g_pos_path = it.path; g_pos_off = o; g_pos_learnt = true; g_pos_checks = 0; g_pos_learnt_at = p;
-						std::string ps = "PlayerIns"; for (size_t x : it.path) { char t[24]; std::snprintf(t, sizeof(t), "->+0x%zX", x); ps += t; }
-						logf("Character position learnt on the player: %s +0x%zX", ps.c_str(), o);
-						return;
-					}
+					if (std::fabs(q.x - p.x) + std::fabs(q.y - p.y) + std::fabs(q.z - p.z) < 0.05f && std::fabs(p.x) + std::fabs(p.z) > 1.f
+						&& g_pos_cands.size() < 64)
+						g_pos_cands.push_back({ it.path, o });
 				}
 				if (depth == 2) continue;
 				for (size_t o = 0; o + 8 <= size; o += 8)
@@ -442,6 +458,65 @@ namespace
 			}
 			layer = std::move(next);
 		}
+		if (g_pos_cands.empty()) return;
+		g_pos_path = g_pos_cands[0].path; g_pos_off = g_pos_cands[0].off; g_pos_learnt = true; g_pos_checks = 0; g_pos_learnt_at = p;
+		g_enemy_path = -1; g_enemy_score = -1;
+		std::string all; for (const PosPath &c : g_pos_cands) all += "; " + path_name(c);
+		logf("Character position learnt on the player: %zu paths%s", g_pos_cands.size(), all.c_str());
+	}
+
+	// A character position looks right if it is between 1 m under and 3 m over a collision floor (minimap
+	// file, 1 m cells, the 3x3 cells around): standing characters stand on one.
+	bool on_floor(const Vec3 &q)
+	{
+		const float c = minimap::cell();
+		const int ix = int(std::floor(q.x / c)), iz = int(std::floor(q.z / c));
+		for (int dz = -1; dz <= 1; ++dz)
+			for (int dx = -1; dx <= 1; ++dx)
+			{
+				int n = 0; const minimap::Floor *f = minimap::floors(ix + dx, iz + dz, n);
+				for (int k = 0; k < n; ++k) { const float d = q.y - minimap::height(f[k]); if (d > -1.f && d < 3.f) return true; }
+			}
+		return false;
+	}
+
+	// Picks the characters' position path: the player's candidate that puts the most loaded characters on a
+	// floor at distinct spots (a path to a shared object gives one spot for all). Logged when it changes, with
+	// the characters nearest to the player, so the next log settles it.
+	void choose_enemy_path(const std::vector<uintptr_t> &enemies)
+	{
+		if (g_pos_cands.empty() || enemies.empty()) return;
+		const bool floors = minimap::loaded();
+		int best = -1, best_score = -1; std::string scores;
+		for (int i = 0; i < int(g_pos_cands.size()); ++i)
+		{
+			std::set<std::pair<int, int>> spots; int good = 0, read = 0;
+			for (uintptr_t e : enemies)
+			{
+				Vec3 q;
+				if (!read_path(e, g_pos_cands[i].path, g_pos_cands[i].off, q) || std::fabs(q.x) + std::fabs(q.y) + std::fabs(q.z) > 5000.f) continue;
+				++read;
+				if (!spots.insert({ int(std::floor(q.x * 2)), int(std::floor(q.z * 2)) }).second) continue;
+				if (!floors || on_floor(q)) ++good;
+			}
+			char t[48]; std::snprintf(t, sizeof(t), " #%d %d/%d", i, good, read); scores += t;
+			if (good > best_score) { best_score = good; best = i; }
+		}
+		g_enemy_score = best_score;
+		if (best == g_enemy_path) return;
+		g_enemy_path = best;
+		Vec3 p; probe::live_position(p);
+		std::vector<std::pair<float, Vec3>> closest;
+		for (uintptr_t e : enemies)
+		{
+			Vec3 q; if (!read_path(e, g_pos_cands[best].path, g_pos_cands[best].off, q)) continue;
+			closest.push_back({ std::sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y) + (q.z - p.z) * (q.z - p.z)), q });
+		}
+		std::sort(closest.begin(), closest.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+		std::string ns;
+		for (size_t k = 0; k < closest.size() && k < 6; ++k) { char t[80]; std::snprintf(t, sizeof(t), " %.1f m (%.1f %.1f %.1f)", closest[k].first, closest[k].second.x, closest[k].second.y, closest[k].second.z); ns += t; }
+		logf("Characters' position path: #%d %s, %d of %zu characters on a floor at distinct spots%s; scores (on floor / read):%s; nearest to you:%s",
+			best, path_name(g_pos_cands[best]).c_str(), best_score, enemies.size(), floors ? "" : " (no minimap file: floors not checked)", scores.c_str(), ns.c_str());
 	}
 
 	std::vector<uintptr_t> g_enemies;
@@ -476,14 +551,19 @@ namespace
 	void update_live(double t)
 	{
 		learn_position_path();
-		if (t >= g_next_enemy_scan) { scan_enemies(); g_next_enemy_scan = t + 5; }
+		if (t >= g_next_enemy_scan)
+		{
+			scan_enemies(); g_next_enemy_scan = t + 5;
+			if (g_pos_learnt && g_pos_checks >= 1) choose_enemy_path(g_enemies);
+		}
 		character::Live live;
-		live.ready = g_pos_learnt && g_pos_checks >= 1 && !g_enemies.empty();
-		if (g_pos_learnt)
+		live.ready = g_pos_learnt && g_pos_checks >= 1 && !g_enemies.empty() && g_enemy_path >= 0 && g_enemy_score > 0;
+		if (live.ready)
 			for (uintptr_t e : g_enemies)
 			{
 				Vec3 q;
-				if (vt_is(e, g_vt_enemy) && read_path(e, g_pos_path, g_pos_off, q)) { live.xyz.push_back(q.x); live.xyz.push_back(q.y); live.xyz.push_back(q.z); }
+				const PosPath &c = g_pos_cands[g_enemy_path];
+				if (vt_is(e, g_vt_enemy) && read_path(e, c.path, c.off, q)) { live.xyz.push_back(q.x); live.xyz.push_back(q.y); live.xyz.push_back(q.z); }
 			}
 		std::lock_guard l(g_live_lock); g_live = std::move(live);
 	}

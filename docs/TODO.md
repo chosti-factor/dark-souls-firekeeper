@@ -96,6 +96,13 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   effects."
 - Style, after the plan for build 6 (2026-12-19, word for word): "lets use option B for fonts (Cinzel and EB
   Garamod) since we're bundlign it with our addons."
+- After test 6 (2026-12-19, word for word): "look at logs, i tested build 6. looks good. would make the font size
+  for the lists under quest/pinned objectives window and character the same size as the options in the
+  middle window. let's come up with terminology for the windows, character window is easy to distinguish, but
+  the other two are not. replace the new bonfire icon with the previous one, it was better. also, npcs availble
+  seem to be backwards. took two clips that showed that two active npcs/merchants right in front of me were
+  marked as "not here". see clips. ask me questions if needed." Names (question box): "Objectives + Atlas"
+  (top right = Objectives, the middle list opened with Back = Atlas).
 
 ## Test history
 
@@ -114,9 +121,25 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Log: character positions and the effect list found; weapons missing from the load sum (id clash); effects flickered. No visual verdict yet. |
 | 4d | Load sum includes weapons (ids keyed by kind); effect list walked from its own node (no flicker). Not yet tested. |
 | 4e | Merchants and blacksmiths as their own kind (coin icon, own page and switch); pages only with D-pad left/right. 4c seen: icon count "much better"; some person icons still where nobody is. |
-| 6 | Style option B: Cinzel (headings, N/E/S/W, area name) and EB Garamond (other text) from our own glyph texture; new icons; square near-black panels with gold lines; compass bar and its gold line fade at the ends; minimap double gold rim; effects as bullets saying what they do (from SpEffectParam fields or the game's ring text), panel grows to fit. Not yet tested. |
+| 6b | Objectives and character text as big as the Atlas rows (19 px at 1080p); middle window named "Atlas"; the old flame back as the bonfire icon; characters' position path chosen among all the player's paths by which one stands the most characters on a collision floor (6 read the wrong one: every NPC "not here"). Not yet tested. |
+| 6 | Seen 2026-12-19 (log + 2 clips, Sen's gate and the Parish blacksmith): "looks good". Log: both fonts loaded, atlas 2048x752 made, 0 kerning pairs. Asked: bigger list text in Objectives and character window, names for the windows, the old bonfire icon back. Bug: Siegmeyer (3 m, standing there) and Andre (10 m) shown "(not here)"; no "NPC here" line all session, every spot's nearest character 100-220 m away. Style option B: Cinzel (headings, N/E/S/W, area name) and EB Garamond (other text) from our own glyph texture; new icons; square near-black panels with gold lines; compass bar and its gold line fade at the ends; minimap double gold rim; effects as bullets saying what they do (from SpEffectParam fields or the game's ring text), panel grows to fit. Not yet tested. |
 | 5b | Fixes from the 5a clips: minimap 35 px higher and no seams; one entrance marker per crossing ("A / B"); character panel level with the pin list, sized to its text, Effects wrapped; key line on two lines; NPC spots nobody stands at dimmed "(not here)" and logged. Not yet tested. |
 | 5a | Minimap (bottom right) from the collision floors. Tested 2026-12-19 (log + 2 clips, Undead Parish / Sen's Fortress gate). User: "both clips show the map, which looks nice". Log: 0.24-0.87 ms per frame, floor 0.0 m under you, map flips m10_01/m15_00 at Sen's gate (the seam, harmless). Clips: the area name under the map overlaps the souls counter's box; faint horizontal seams between the map's row quads. Also seen: the character panel's top isn't level with the pin list and its Effects line runs out of its box; the pin list's key line ("B: close") runs past the window; both entrance markers of one crossing show side by side (user: "only one is necessary"); Siegmeyer stands at Sen's gate (his marker 7 m) while his other spot (200 m) is empty. The log's start line still said "test build 4d" (label not raised since 4d). |
+
+## Test build 6b: list text size, Atlas, flame icon, NPC presence (what to try, what the log should say)
+
+Installed 2026-12-19. Normal play; walk past a few NPCs who are there (Andre, Siegmeyer, Firelink's).
+
+| Try | Expected | Log |
+|---|---|---|
+| Start, load, move a bit | — | `test build 6b started`; `Character position learnt on the player: <n> paths; PlayerIns->...`; after moving `Character position paths: <k> of <n> still match after moving` (maybe); then `Characters' position path: #<i> <path>, <good> of <all> characters on a floor at distinct spots; scores ...; nearest to you: <d> m (...)` with the nearest ones a few metres away when someone stands near |
+| Stand by Andre / Siegmeyer / anyone there | No "(not here)" next to them in the Atlas NPC page; their icon on the compass | `NPC here: Andre of Astora ...` with nearest loaded character under 5 m |
+| A spot where nobody is now | Dimmed "(not here)" | `NPC spot empty: ...` with a plausible nearest distance |
+| Objectives (top right), character window | Text as big as the Atlas rows; Objectives as wide as its longest name | — |
+| Atlas (Back) | Title "Atlas:  <  Bonfires  >" | — |
+| Bonfires | The old orange flame with a pale core | — |
+
+If no path scores (good 0 for all), the log line says so and NPC spots aren't judged (no "(not here)" at all).
 
 ## Test build 6: look and style (what to try, what the log should say)
 

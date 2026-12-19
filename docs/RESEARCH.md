@@ -58,12 +58,10 @@ Questions not settled yet, with what is known and what would settle each. Settle
   navmesh if needed.
 
 ## Look and style (build 6, decided; see FINDINGS "Look and style")
-- **Does ReShade draw our glyph texture?** Assumed from ReShade's add-on docs (ImTextureID = a resource
-  view handle); settles with the build 6 log (`Fonts: atlas ... made`) and a look at the HUD. If the text
-  stays in ReShade's font with the atlas made, the handle isn't taken: next step would be a ReShade
-  `effect_runtime` texture or our own draw pass.
-- **Verdicts open:** the look, sharpness at 4K (glyphs scaled down a little from the next baked size),
-  icon readability, effect wording for what's worn.
+- **Verdicts open:** sharpness at 4K, icon readability, effect wording for what's worn (build 6: "looks
+  good" overall). Kerning: none (GDI reads no GPOS); only worth DirectWrite if spacing looks off.
+- **Characters' position path (6b):** which of the player's paths is right for EnemyIns; settles with the
+  6b log line `Characters' position path` and "NPC here" lines next to people who are there.
 - **Optimus Princeps** (Manfred Klein, freeware; user OK'd it) stays in `mockup/fonts` only: not used after
   the switch to Cinzel.
 

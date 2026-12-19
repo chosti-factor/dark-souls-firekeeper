@@ -26,7 +26,7 @@
 #include "probe.hpp"
 
 extern "C" __declspec(dllexport) const char *NAME = "Firekeeper Compass";
-extern "C" __declspec(dllexport) const char *DESCRIPTION = "Compass bar with bonfire markers and pinned objectives for Dark Souls Remastered. Back (controller) or F7 opens the pin list.";
+extern "C" __declspec(dllexport) const char *DESCRIPTION = "Compass bar with bonfire markers and pinned objectives for Dark Souls Remastered. Back (controller) or F7 opens the Atlas (pick places to pin).";
 
 namespace
 {
@@ -126,7 +126,7 @@ namespace
 			for (int i = 0; i < int(g_markers.size()); ++i)
 				if (!g_markers[i].pinned && key_of(g_markers[i]) == line) { g_markers[i].pinned = true; g_pin_order.push_back(i); break; }
 		char msg[160]; std::snprintf(msg, sizeof(msg), "Loaded %zu markers, %zu pinned; controller hook %s", g_markers.size(), g_pin_order.size(),
-			input::installed() ? "installed (Back opens the pin list)" : "NOT installed (use F7)");
+			input::installed() ? "installed (Back opens the Atlas)" : "NOT installed (use F7)");
 		probe::note(msg);
 	}
 
@@ -192,6 +192,26 @@ namespace
 		else dl->AddTriangleFilled({ x - size, y - size * 0.6f }, { x + size, y - size * 0.6f }, { x, y + size * 0.6f }, c);
 	}
 
+	// A flame: a teardrop with a pointed tip, centred on (x, y); size = bulb radius. The bonfire icon (user
+	// after build 6: the coiled-sword icon was worse, "replace the new bonfire icon with the previous one").
+	void flame(ImDrawList *dl, float x, float y, float size, ImU32 outer, ImU32 inner, ImU32 outline)
+	{
+		auto shape = [&](float r, float lift, ImU32 c) {
+			ImVec2 pts[24];
+			const float cy = y + r * 0.45f + lift;
+			pts[0] = { x + r * 0.15f, cy - r * 2.3f }; // tip, leaning a little like a flicker
+			for (int i = 0; i < 23; ++i)
+			{
+				const float a = (-35.f + 250.f * i / 22.f) * 3.14159265f / 180.f; // right side, round bottom, left side
+				pts[i + 1] = { x + std::cos(a) * r, cy + std::sin(a) * r };
+			}
+			dl->AddConvexPolyFilled(pts, 24, c);
+		};
+		shape(size + 1.5f, 0.f, outline);
+		shape(size, 0.f, outer);
+		shape(size * 0.5f, size * 0.25f, inner);
+	}
+
 	// One icon per marker kind (style option B, shapes from the mockup's 24-unit SVGs, centred on 12,12;
 	// sz ~ 8 units). Fog gates are "boss" markers whose name starts with "Fog gate". Pinned = gold,
 	// far = grey. A soft dark halo keeps them readable on bright ground.
@@ -214,22 +234,7 @@ namespace
 		dl->AddCircleFilled({ x, y }, 10.5f * k, col(0, 0, 0, a * 0.28f));
 		const std::string &kind = m.kind;
 		if (kind == "bonfire")
-		{
-			// a coiled sword planted in a flame
-			ImVec2 f[24];
-			for (int i = 0; i < 23; ++i)
-			{
-				const float t = (-30.f + 240.f * i / 22.f) * 3.14159265f / 180.f;
-				f[i + 1] = P(12.f + std::cos(t) * 6.f, 14.f + std::sin(t) * 6.f);
-			}
-			f[0] = P(12.f, 2.f);
-			dl->AddConvexPolyFilled(f, 24, pick(224, 138, 44, 0.85f));
-			const ImU32 steel = grey ? col(200, 200, 200, a * 0.5f) : col(233, 223, 200, a);
-			dl->AddLine(P(12, 6), P(12, 20), steel, w * 0.9f);                       // blade
-			dl->AddLine(P(9.5f, 7.5f), P(14.5f, 7.5f), steel, w);                    // guard
-			const ImVec2 coil[] = { P(12, 10), P(10.2f, 11.2f), P(12, 12.4f), P(13.8f, 13.6f), P(12, 14.8f), P(10.2f, 16.f), P(12, 17.2f) };
-			stroke(coil, 7, steel, w * 0.75f);
-		}
+			flame(dl, x, y - 1.f, sz, pick(255, 140, 30), grey ? col(210, 210, 210, a * 0.5f) : col(255, 240, 180, a), col(0, 0, 0, a * 0.6f));
 		else if (kind == "boss" && m.name.rfind("Fog gate", 0) == 0)
 		{
 			// an arch with white haze inside
@@ -445,8 +450,11 @@ namespace
 		Vec3 p; const bool hp = probe::live_position(p);
 		ImGuiIO &io = ImGui::GetIO();
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
-		const float s = io.DisplaySize.y / 1080.f, fs = 17.f * s, row = fs * 1.45f;
-		const float width = 380.f * s, x1 = io.DisplaySize.x - 40.f * s, x0 = x1 - width;
+		// Text as big as the Atlas rows (user after build 6); as wide as its longest line.
+		const float s = io.DisplaySize.y / 1080.f, fs = 19.f * s, row = fs * 1.45f;
+		float widest = 0;
+		for (int i : g_pin_order) widest = std::max(widest, text_size(fs, g_markers[i].name.c_str()).x);
+		const float width = std::clamp(20.f * s + widest + 80.f * s, 380.f * s, 640.f * s), x1 = io.DisplaySize.x - 40.f * s, x0 = x1 - width;
 		float y = 120.f * s;
 		const float bottom = y + row * (1.5f + float(g_pin_order.size()));
 		panel(dl, x0 - 18.f * s, y - 10.f * s, x1 + 4.f * s, bottom, s);
@@ -804,12 +812,13 @@ namespace
 		Vec3 p; const bool hp = probe::live_position(p);
 		ImGuiIO &io = ImGui::GetIO();
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
-		const float s = io.DisplaySize.y / 1080.f, fs = 16.f * s, row = fs * 1.4f;
+		// Text as big as the Atlas rows (user after build 6).
+		const float s = io.DisplaySize.y / 1080.f, fs = 19.f * s, row = fs * 1.4f;
 		// Left of the pin list (620 px wide, centred), tops level (user, 2026-12-19). It's as wide as its
 		// longest line, at most the room left of the pin list; effects are bullets saying what each does,
 		// and the panel grows down to fit them all.
-		const float x1 = io.DisplaySize.x * 0.5f - 310.f * s - 24.f * s, label_w = 130.f * s, pad = 18.f * s;
-		const float max_w = std::min(x1 - 26.f * s - 2.f * pad, 560.f * s);
+		const float x1 = io.DisplaySize.x * 0.5f - 310.f * s - 24.f * s, label_w = 150.f * s, pad = 18.f * s;
+		const float max_w = std::min(x1 - 26.f * s - 2.f * pad, 640.f * s);
 		std::vector<std::pair<std::string, std::string>> lines;
 		const char *area = hp ? area_at(p) : nullptr;
 		lines.push_back({ "Area", area ? area : "unknown" });
@@ -983,7 +992,7 @@ namespace
 		const float height = row * (rows + 3.6f + (two_hint_lines ? 0.8f : 0.f));
 		panel(dl, x0, y0, x0 + width, y0 + height, s);
 
-		char title[96]; std::snprintf(title, sizeof(title), "Pin objectives:  <  %s  >", g_kinds[g_menu_kind].label);
+		char title[96]; std::snprintf(title, sizeof(title), "Atlas:  <  %s  >", g_kinds[g_menu_kind].label);
 		head(dl, fs * 1.1f, x0 + 18.f * s, y0 + 12.f * s, c_head(1), title);
 		title_rule(dl, x0 + 18.f * s, x0 + width - 18.f * s, y0 + 12.f * s + row * 1.1f, s);
 		{
@@ -1122,7 +1131,7 @@ namespace
 		bool changed = false;
 		changed |= ImGui::Checkbox("Show compass bar", &g_show_bar);
 		changed |= ImGui::Checkbox("Show objectives list (top right)", &g_show_objectives);
-		changed |= ImGui::Checkbox("Show character panel next to the pin list (name, area, equip load, effects)", &g_show_character);
+		changed |= ImGui::Checkbox("Show the character window next to the Atlas (name, area, equip load, effects)", &g_show_character);
 		ImGui::TextUnformatted("Marker kinds on the compass (pinned ones always show):");
 		for (Kind &k : g_kinds) changed |= ImGui::Checkbox(k.label, &k.shown);
 		changed |= ImGui::SliderFloat("Marker range (m)", &g_max_distance, 30.f, 1000.f, "%.0f", 0);
@@ -1139,11 +1148,11 @@ namespace
 		changed |= ImGui::Checkbox("Hide while a game menu is open", &g_hide_in_menus);
 		changed |= ImGui::Checkbox("Show test info under the bar", &g_show_debug);
 		if (changed) save_settings(rt);
-		if (ImGui::Button("Open pin list (same as Back or F7)", ImVec2(0, 0))) set_menu(true);
+		if (ImGui::Button("Open the Atlas (same as Back or F7)", ImVec2(0, 0))) set_menu(true);
 		if (ImGui::Button("Mark position in the log (same as F8)", ImVec2(0, 0))) probe::request_mark();
 		ImGui::Separator();
 		for (const std::string &l : probe::debug_lines()) ImGui::TextUnformatted(l.c_str());
-		ImGui::Text("Controller hook: %s", input::installed() ? "installed (Back opens the pin list)" : "not installed (use F7)");
+		ImGui::Text("Controller hook: %s", input::installed() ? "installed (Back opens the Atlas)" : "not installed (use F7)");
 	}
 }
 
