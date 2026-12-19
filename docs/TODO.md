@@ -269,8 +269,8 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
    the new icons (coiled-sword bonfire, skull boss, fog arch, hooded NPC, coin pouch, glowing item dot,
    archway entrance, gold pin ring); square panels, near-black, thin dull-gold lines; minimap rim a double
    gold line. Also: character panel to the LEFT of the pin list; effects as bullets saying what they do
-   (e.g. "+50% equip load"), not only the ring's name; the panel grows to fit. All built in 6; waiting for
-   the test.
+   (e.g. "+50% equip load"), not only the ring's name; the panel grows to fit. Built in 6, seen "looks
+   good"; 6b (sizes, Atlas, flame) not yet seen. NPC presence: 6c waits for its test (Andre).
 7. Character panel: effect names only for effects with an icon; check 4d's list and equip load in game.
 8. Draft dark-souls-modding skill updates for the user (PlayerGameData layout, equip id overlap, effect
    list nodes, character position path, MenuMan+0x50, hkx format, map default place, hit filter 8).
