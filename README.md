@@ -5,7 +5,7 @@ Dark Souls II, III and Elden Ring are planned (see `firekeeper/games.py`).
 
 **Status:** 0.1.0, first public release. Works with Dark Souls Remastered (Steam) and
 Vortex-managed mods. See the [changelog](CHANGELOG.md).
-In progress: the **Compass** add-on (test builds; see [docs/TODO.md](docs/TODO.md)). What was learnt about the game's files and memory along the way: [docs/RESEARCH.md](docs/RESEARCH.md).
+In progress: the **Compass** add-on (test builds; see [docs/TODO.md](docs/TODO.md)). What was learnt about the game's files and memory along the way: [docs/FINDINGS.md](docs/FINDINGS.md) (open questions: [docs/RESEARCH.md](docs/RESEARCH.md)).
 
 - **Editor**: open any `.parambnd.dcx` or `.emevd.dcx` from the game or your Vortex mods.
   Params show real field names, descriptions and dropdowns; anything a mod changed
