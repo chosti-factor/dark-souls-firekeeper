@@ -87,6 +87,13 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   is a dodge."
 - Pin list: "just the back button. i don't need gestures. if that's not possible L3+R3 works".
   Objectives list: top right. Bonfire icon: flame only.
+- Style, after the mockup (2026-12-19, word for word): "yes to all suggestions, but also feel free to use
+  optimus princeps, all sources point to it free for personal and commercial use. if the author contacts us
+  to change that, we could replace it. that being said, if the other fonts (or a mix of them) look better,
+  let's go for it." Then: "Agree with you, option C. Also, character window needs to be on the left side of
+  the obejctive selection window, and you list the rings in effects, but not what the effects are, like
+  +50% carry weight, these effects should be bulleted and the window should grow to accommodate active
+  effects."
 
 ## Test history
 
@@ -197,8 +204,13 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
    that grid, approximate: ladders, drops and elevators would fail; or on the game's navmesh, a new format)
    = 1-2 days more. Best in a fresh session (the Havok session's brief style). Earlier estimate "3-6 weeks"
    (2026-12-18, FINDINGS "Compass design") was before the collision shapes could be read.
-6b. Look and style: fonts and icons (RESEARCH "Look and style"), for the main chat after the minimap branch
-   is merged (touches most of compass/src/main.cpp).
+6b. Look and style = test build 6 (minimap merged into main 2026-12-19, f4dff21). Chosen from the mockup:
+   option C = Optimus Princeps for headings, compass letters and the area name; EB Garamond for body text;
+   the new icons (coiled-sword bonfire, skull boss, fog arch, hooded NPC, coin pouch, glowing item dot,
+   archway entrance, gold pin ring); square panels, near-black, thin dull-gold lines; minimap rim a double
+   gold line. Also: character panel to the LEFT of the pin list; effects as bullets saying what they do
+   (e.g. "+50% equip load"), not only the ring's name; the panel grows to fit. Open: loading own fonts in a
+   ReShade 6.9 add-on (RESEARCH "Look and style").
 7. Character panel: effect names only for effects with an icon; check 4d's list and equip load in game.
 8. Draft dark-souls-modding skill updates for the user (PlayerGameData layout, equip id overlap, effect
    list nodes, character position path, MenuMan+0x50, hkx format, map default place, hit filter 8).
