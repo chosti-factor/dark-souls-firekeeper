@@ -146,7 +146,7 @@ Installed 2026-12-19. Everything from build 7 still applies (its table below).
 | Try | Expected | Log |
 |---|---|---|
 | Walk up to a pinned bonfire, NPC or item | It leaves the Objectives list once you're within 2 m of its spot in all three directions; standing 2 m below or above it doesn't count | `Reached <name> (dx .., dy .., dz ..): unpinning`, `Unpinned <name>` |
-| Pin something right where you stand (e.g. the bonfire you rest at) | It unpins again at once (that's the rule as asked; tell me if it should wait until you've walked away first) | same lines |
+| Pin something right where you stand (e.g. the bonfire you rest at) | It unpins again at once (user, 2026-12-19: "no, unpinning should not wait") | same lines |
 | Walk along a route | — | `Minimap: ... route .. (<m> m left by path, ..)` falling as you go; `no route` after the pin is gone |
 
 Firelink tests (suggested 2026-12-19 after "everything looked good"; offline routes from the Firelink
