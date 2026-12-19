@@ -171,6 +171,7 @@ namespace
 	ImU32 c_dim(float a = 0.85f) { return col(190, 178, 150, a); }
 	ImU32 c_line(float a = 1.f) { return col(138, 116, 68, a); }      // #8a7444
 	ImU32 c_gold(float a = 1.f) { return col(201, 168, 90, a); }      // #c9a85a, pinned
+	ImU32 c_route(float a = 1.f) { return col(240, 178, 40, a); }     // #f0b228, the route (7c: more saturated than the pin gold)
 
 	// A panel: square corners, near-black (a little lighter at the bottom), a soft dark halo, thin dull-gold
 	// lines on top and bottom.
@@ -370,7 +371,7 @@ namespace
 					const float r = wrap180(std::atan2(dx, dz) * 57.29578f - heading);
 					const float x = cx + std::clamp(r, -span * 0.5f, span * 0.5f) / (span * 0.5f) * half, y = top + h + 3.f * s;
 					const float hw = 7.f * s;
-					dl->AddTriangleFilled({ x - hw, y + hw }, { x + hw, y + hw }, { x, y }, c_gold(0.95f));
+					dl->AddTriangleFilled({ x - hw, y + hw }, { x + hw, y + hw }, { x, y }, c_route(0.95f));
 					dl->AddTriangle({ x - hw, y + hw }, { x + hw, y + hw }, { x, y }, col(40, 25, 5, 0.9f), 1.f * s);
 				}
 			}
@@ -668,7 +669,7 @@ namespace
 			const float a = (dy > 10.f ? 0.45f : 1.f) * std::max(op, 0.6f);
 			const ImVec2 s0 = to_screen(ax + vx * t0, az + vz * t0), s1 = to_screen(ax + vx * t1, az + vz * t1);
 			dl->AddLine(s0, s1, col(30, 20, 5, 0.8f * a), 5.f * s);
-			dl->AddLine(s0, s1, c_gold(a), 2.5f * s);
+			dl->AddLine(s0, s1, c_route(a), 2.5f * s);
 			++drawn;
 		}
 		return drawn;
