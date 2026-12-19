@@ -429,6 +429,44 @@ namespace
 		return y + row * 0.6f;
 	}
 
+	// ---------- NPC presence ----------
+	// The map files place an NPC at every spot they can stand in the story; the game loads only the
+	// characters that are there now. Within NPC_JUDGE_RANGE of you (where the game has loaded everyone, an
+	// assumption) a spot with no loaded character within 5 m is empty: dimmed "(not here)" in the pin list,
+	// and logged once per state change, so the empty spots come from normal play (no names to note by hand).
+	constexpr float NPC_JUDGE_RANGE = 100.f;
+	std::vector<int8_t> g_npc_here; // per marker: -1 not judged, 0 empty, 1 someone there
+
+	void update_npc_presence()
+	{
+		if (g_npc_here.size() != g_markers.size()) g_npc_here.assign(g_markers.size(), -1);
+		Vec3 p; if (!probe::live_position(p)) return;
+		const character::Live live = character::live_characters();
+		if (!live.ready) return;
+		for (int i = 0; i < int(g_markers.size()); ++i)
+		{
+			const Marker &m = g_markers[i];
+			if (m.kind != "npc" && m.kind != "merchant") continue;
+			const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
+			if (dx * dx + dy * dy + dz * dz > NPC_JUDGE_RANGE * NPC_JUDGE_RANGE) continue;
+			float nearest = 1e9f;
+			for (size_t q = 0; q + 2 < live.xyz.size(); q += 3)
+			{
+				const float ex = live.xyz[q] - m.pos.x, ey = live.xyz[q + 1] - m.pos.y, ez = live.xyz[q + 2] - m.pos.z;
+				nearest = std::min(nearest, ex * ex + ey * ey + ez * ez);
+			}
+			const int8_t here = nearest < 25.f ? 1 : 0;
+			if (here != g_npc_here[i])
+			{
+				char msg[240];
+				std::snprintf(msg, sizeof(msg), "NPC %s: %s (%s, %s at %.1f %.1f %.1f), nearest loaded character %.1f m, %zu loaded",
+					here ? "here" : "spot empty", m.name.c_str(), m.kind.c_str(), m.map.c_str(), m.pos.x, m.pos.y, m.pos.z, std::sqrt(nearest), live.xyz.size() / 3);
+				probe::note(msg);
+				g_npc_here[i] = here;
+			}
+		}
+	}
+
 	// ---------- minimap (bottom right, above the souls counter) ----------
 	// Drawn from the collision floors (FirekeeperCompass-minimap.bin). Each 1 m cell shows the highest floor
 	// at most 2 m above your feet: Dark Souls stacks floors, so what's over your head is cut away. Floors
@@ -471,7 +509,7 @@ namespace
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
 		const float s = io.DisplaySize.y / 1080.f, op = std::clamp(g_minimap_alpha, 0.1f, 1.f);
 		const float R = 135.f * s * std::clamp(g_minimap_size, 0.5f, 2.f);
-		const float cx = io.DisplaySize.x - 60.f * s - R, cy = io.DisplaySize.y - 140.f * s - R;
+		const float cx = io.DisplaySize.x - 60.f * s - R, cy = io.DisplaySize.y - 175.f * s - R; // 5a: 140 put the area name on the souls box
 		const float range = std::clamp(g_minimap_range, 10.f, 200.f), ppm = R / range;
 
 		float heading = 0;
@@ -528,7 +566,10 @@ namespace
 				else if (up < 1e9f) { kind[k] = 2; hgt[k] = up; ++above; }
 			}
 
-		// Cells: runs along each row with the same shade become one quad.
+		// Cells: runs along each row with the same shade become one quad. Without anti-aliasing: its soft
+		// edges left faint lines between the rows (5a clip).
+		const ImDrawListFlags saved_flags = dl->Flags;
+		dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
 		auto shade = [&](size_t k) -> int
 		{
 			if (kind[k] == 2) return 100;
@@ -554,6 +595,7 @@ namespace
 				dl->AddQuadFilled(to_screen(x0, z0), to_screen(x1, z0), to_screen(x1, z1), to_screen(x0, z1), shade_col(b));
 				i = e;
 			}
+		dl->Flags = saved_flags;
 
 		// Edges between neighbouring cells: the edge of the ground, steps and drops.
 		const ImU32 edge = col(25, 20, 15, 0.8f * op), step = col(40, 32, 24, 0.45f * op), drop = col(15, 10, 6, 0.95f * op);
@@ -703,8 +745,10 @@ namespace
 		ImGuiIO &io = ImGui::GetIO();
 		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
 		const float s = io.DisplaySize.y / 1080.f, fs = 16.f * s, row = fs * 1.4f;
-		// Left of the pin list (which is 620 px wide, centred), same style.
-		const float width = 380.f * s, x1 = io.DisplaySize.x * 0.5f - 310.f * s - 24.f * s, x0 = x1 - width;
+		// Left of the pin list (which is 620 px wide, centred), same style; its box top is level with the
+		// list's (y), and it's as wide as its longest line (5a clip: Effects ran out of the box).
+		const float x1 = io.DisplaySize.x * 0.5f - 310.f * s - 24.f * s, label_w = 130.f * s;
+		const float max_value_w = x1 - 40.f * s - label_w;
 		std::vector<std::pair<std::string, std::string>> lines;
 		const char *area = hp ? area_at(p) : nullptr;
 		lines.push_back({ "Area", area ? area : "unknown" });
@@ -720,19 +764,36 @@ namespace
 			lines.push_back({ "Equip load", b });
 		}
 		else if (c.have) lines.push_back({ "Equip load", "searching..." });
-		std::string fx;
-		for (const std::string &e : c.effects) fx += (fx.empty() ? "" : ", ") + e;
-		if (c.have) lines.push_back({ "Effects", fx.empty() ? "none" : fx });
+		if (c.have)
+		{
+			// One line per as many effects as fit; the label only on the first.
+			std::string cur;
+			bool first = true;
+			for (size_t k = 0; k <= c.effects.size(); ++k)
+			{
+				const bool end = k == c.effects.size();
+				const std::string next = end ? cur : cur.empty() ? c.effects[k] : cur + ", " + c.effects[k];
+				if (!end && (cur.empty() || text_size(fs, (next + ",").c_str()).x <= max_value_w)) { cur = next; continue; }
+				if (!cur.empty() || first) lines.push_back({ first ? "Effects" : "", cur.empty() ? "none" : (end ? cur : cur + ",") });
+				first = false;
+				if (!end) cur = c.effects[k];
+			}
+		}
 		const std::string title = c.name.empty() ? "Character" : c.name;
+		float widest = text_size(fs * 1.1f, title.c_str()).x - label_w;
+		for (auto &[label, value] : lines) widest = std::max(widest, text_size(fs, value.c_str()).x);
+		const float width = std::clamp(label_w + widest + 8.f * s, 380.f * s, x1 - 26.f * s), x0 = x1 - width;
+		const float top = y;
+		y += 12.f * s;
 		const float bottom = y + row * (1.6f + float(lines.size()));
-		dl->AddRectFilled({ x0 - 14.f * s, y - 12.f * s }, { x1, bottom }, col(10, 8, 6, 0.86f), 6.f * s, 0);
-		dl->AddRect({ x0 - 14.f * s, y - 12.f * s }, { x1, bottom }, col(200, 170, 110, 0.6f), 6.f * s, 0, 1.5f * s);
+		dl->AddRectFilled({ x0 - 14.f * s, top }, { x1, bottom }, col(10, 8, 6, 0.86f), 6.f * s, 0);
+		dl->AddRect({ x0 - 14.f * s, top }, { x1, bottom }, col(200, 170, 110, 0.6f), 6.f * s, 0, 1.5f * s);
 		text(dl, fs * 1.1f, x0, y, col(235, 225, 200, 0.95f), title.c_str());
 		y += row * 1.3f;
 		for (auto &[label, value] : lines)
 		{
 			text(dl, fs, x0, y, col(200, 190, 170, 0.85f), label.c_str());
-			text(dl, fs, x0 + 130.f * s, y, col(240, 232, 215, 0.95f), value.c_str());
+			text(dl, fs, x0 + label_w, y, col(240, 232, 215, 0.95f), value.c_str());
 			y += row;
 		}
 	}
@@ -825,7 +886,12 @@ namespace
 		const float s = io.DisplaySize.y / 1080.f, fs = 19.f * s, row = fs * 1.5f;
 		const int rows = 14;
 		const float width = 620.f * s, x0 = (io.DisplaySize.x - width) * 0.5f, y0 = 170.f * s;
-		const float height = row * (rows + 3.6f);
+		const char *hint = input::installed() ? "A: pin / unpin    Y: show / hide this kind    Left / Right: page    B: close"
+			: "Enter: pin / unpin    H: show / hide this kind    Left / Right: page    F7: close";
+		const char *hint1 = input::installed() ? "A: pin / unpin    Y: show / hide this kind" : "Enter: pin / unpin    H: show / hide this kind";
+		const char *hint2 = input::installed() ? "Left / Right: page    B: close" : "Left / Right: page    F7: close";
+		const bool two_hint_lines = text_size(fs * 0.85f, hint).x > width - 36.f * s; // 5a clip: "B: close" ran past the box
+		const float height = row * (rows + 3.6f + (two_hint_lines ? 0.8f : 0.f));
 		dl->AddRectFilled({ x0, y0 }, { x0 + width, y0 + height }, col(10, 8, 6, 0.86f), 6.f * s, 0);
 		dl->AddRect({ x0, y0 }, { x0 + width, y0 + height }, col(200, 170, 110, 0.6f), 6.f * s, 0, 1.5f * s);
 
@@ -851,8 +917,14 @@ namespace
 			const Marker &m = g_markers[items[k]];
 			if (k == g_menu_sel) dl->AddRectFilled({ x0 + 8.f * s, y - 3.f * s }, { x0 + width - 8.f * s, y + row - 5.f * s }, col(200, 160, 90, 0.28f), 3.f * s, 0);
 			icon(dl, m, x0 + 24.f * s, y + fs * 0.55f, 5.f * s, m.pinned ? 1.f : 0.55f, m.pinned, false);
-			text(dl, fs, x0 + 40.f * s, y, m.pinned ? col(255, 225, 140, 1) : col(230, 222, 205, 0.95f), m.name.c_str());
-			if (m.pinned) { const ImVec2 ts = text_size(fs, m.name.c_str()); text(dl, fs * 0.8f, x0 + 46.f * s + ts.x, y + fs * 0.1f, col(255, 210, 80, 0.9f), "pinned"); }
+			const bool absent = items[k] < int(g_npc_here.size()) && g_npc_here[items[k]] == 0;
+			text(dl, fs, x0 + 40.f * s, y, m.pinned ? col(255, 225, 140, 1) : absent ? col(150, 145, 135, 0.7f) : col(230, 222, 205, 0.95f), m.name.c_str());
+			{
+				const ImVec2 ts = text_size(fs, m.name.c_str());
+				float tx = x0 + 46.f * s + ts.x;
+				if (m.pinned) { text(dl, fs * 0.8f, tx, y + fs * 0.1f, col(255, 210, 80, 0.9f), "pinned"); tx += text_size(fs * 0.8f, "pinned").x + 6.f * s; }
+				if (absent) text(dl, fs * 0.8f, tx, y + fs * 0.1f, col(150, 145, 135, 0.8f), "(not here)");
+			}
 			if (hp)
 			{
 				const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
@@ -862,9 +934,12 @@ namespace
 			}
 			y += row;
 		}
-		const char *hint = input::installed() ? "A: pin / unpin    Y: show / hide this kind    Left / Right: page    B: close"
-			: "Enter: pin / unpin    H: show / hide this kind    Left / Right: page    F7: close";
-		text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, col(190, 180, 160, 0.85f), hint);
+		if (two_hint_lines)
+		{
+			text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.9f, col(190, 180, 160, 0.85f), hint1);
+			text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, col(190, 180, 160, 0.85f), hint2);
+		}
+		else text(dl, fs * 0.85f, x0 + 18.f * s, y0 + height - row * 1.1f, col(190, 180, 160, 0.85f), hint);
 	}
 
 	// ---------- ReShade callbacks ----------
@@ -931,6 +1006,12 @@ namespace
 		// is open. The pin list itself stays usable whenever a character is loaded.
 		const ProbeView v = probe::view();
 		const bool hidden = !v.in_game || (g_hide_in_menus && v.menu_open && !g_menu);
+		if (!v.in_game) g_npc_here.assign(g_markers.size(), -1); // a load: who stands where may change
+		else
+		{
+			static double next_npc_check = 0;
+			if (ImGui::GetTime() >= next_npc_check) { update_npc_presence(); next_npc_check = ImGui::GetTime() + 1.0; }
+		}
 		if (!hidden)
 		{
 			if (g_show_bar) draw_compass(v);
@@ -938,7 +1019,7 @@ namespace
 			draw_objectives();
 		}
 		if (v.in_game || g_menu) draw_menu();
-		if (g_menu && v.in_game) draw_character(170.f * ImGui::GetIO().DisplaySize.y / 1080.f);
+		if (g_menu && v.in_game) draw_character(170.f * ImGui::GetIO().DisplaySize.y / 1080.f); // = the pin list's top
 		else input::take_pressed(); // drop presses made while not in game
 	}
 

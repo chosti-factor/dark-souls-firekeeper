@@ -92,7 +92,19 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Log: character positions and the effect list found; weapons missing from the load sum (id clash); effects flickered. No visual verdict yet. |
 | 4d | Load sum includes weapons (ids keyed by kind); effect list walked from its own node (no flicker). Not yet tested. |
 | 4e | Merchants and blacksmiths as their own kind (coin icon, own page and switch); pages only with D-pad left/right. 4c seen: icon count "much better"; some person icons still where nobody is. |
-| 5a | Minimap (bottom right) from the collision floors: floors around you within a height band, ledges, markers, the pinned objective (edge arrow off the map), area name. Not yet tested. |
+| 5b | Fixes from the 5a clips: minimap 35 px higher and no seams; one entrance marker per crossing ("A / B"); character panel level with the pin list, sized to its text, Effects wrapped; key line on two lines; NPC spots nobody stands at dimmed "(not here)" and logged. Not yet tested. |
+| 5a | Minimap (bottom right) from the collision floors. Tested 2026-12-19 (log + 2 clips, Undead Parish / Sen's Fortress gate). User: "both clips show the map, which looks nice". Log: 0.24-0.87 ms per frame, floor 0.0 m under you, map flips m10_01/m15_00 at Sen's gate (the seam, harmless). Clips: the area name under the map overlaps the souls counter's box; faint horizontal seams between the map's row quads. Also seen: the character panel's top isn't level with the pin list and its Effects line runs out of its box; the pin list's key line ("B: close") runs past the window; both entrance markers of one crossing show side by side (user: "only one is necessary"); Siegmeyer stands at Sen's gate (his marker 7 m) while his other spot (200 m) is empty. The log's start line still said "test build 4d" (label not raised since 4d). |
+
+## Test build 5b: fixes from the 5a clips (what to try, what the log should say)
+
+| Try | Expect on screen | Expect in the log |
+|---|---|---|
+| Load a character | Minimap ~35 px higher (at 1080p): the area name clears the souls box; no faint lines across the map | `Firekeeper Compass test build 5b started` |
+| Sen's Fortress gate (or any crossing) | ONE green doorway, named "Sen's Fortress / Undead Parish" (98 entrance markers became 50) | (nothing) |
+| Open the pin list (Back) | Character panel's top level with the list's; panel as wide as its longest line, Effects wrapping onto more lines; the key line on two lines inside the box | (nothing) |
+| NPC page near NPC spots (within 100 m) | Spots where nobody stands: dimmed, "(not here)" | `NPC here: <name> ...` / `NPC spot empty: <name> (npc, mXX_YY at x y z), nearest loaded character N m, M loaded` once per change; again after each load |
+
+Send the log: the `NPC spot empty` lines are the list of placeholder spots (no names to note by hand).
 
 ## Test build 5a: minimap (what to try, what the log should say)
 

@@ -119,6 +119,7 @@ Area entrances, in more detail:
   (130, −243, 130), where the two areas really meet; the earlier guess was 35 m off.
 - **Uncertain:** several markers on long seams (Demon Ruins/Lost Izalith 5, Burg/Darkroot Basin 4, Great
   Hollow/Ash Lake 4); Battle of Stoicism; Firelink/Valley of Drakes; Firelink/Firelink Altar.
+- **One marker per crossing (5b):** each crossing is found from both sides ("A (from B)" and "B (from A)", about 1 m apart); the compass showed both icons (5a clip at Sen's gate; user: "only one is necessary"). Pairs within 10 m became one marker "A / B" halfway between: 98 -> 50 markers (2 with no partner keep their name). Measured.
 - **Missing by design:** transitions with no ground between the areas (elevators, the bats to Anor
   Londo, paintings, warps).
 - **Dropped methods:** placing areas by the enemies standing on their collisions found 16 entrances at
@@ -169,9 +170,10 @@ Other files Firekeeper writes for the add-on:
   with nothing below but a floor up to 10 m above shows it faint (stairs, hills going up). Lines: edge of
   the ground; steps 2–4 m (thin); drops over 4 m (thick). Only the map you stand on (the floor nearest
   under your feet) and the maps linked to it. My picks, measured on offline previews.
+- **No anti-aliasing on the map's cells:** with it, ImGui's soft quad edges left faint lines between the rows (5a clip, 4K). Turned off for the cell fill only (5b).
 - **Steps at 2 m, not 1.2 m:** floor triangles go up to 60° (|ny| ≥ 0.5), so steep ramps climb ~1.7 m per
   cell; at 1.2 m Blighttown's ramps were striped with lines (offline preview, measured).
-- **Place and size (my picks):** round, bottom right above the souls counter (HP top left, objectives top
+- **Place and size (my picks):** round, bottom right above the souls counter (5b: 35 px higher at 1080p; at 5a's place the area name sat on the souls box, seen in a clip) (HP top left, objectives top
   right, items bottom left), 270 px across at 1080p, 40 m around you; turns with the camera (option: north
   up). Settings: on/off, north up, range 20–100 m, size 0.5–2, opacity. Hides with the bar.
 - **Markers:** same kinds and rules as the bar (NPC icons only where someone stands, items within the item

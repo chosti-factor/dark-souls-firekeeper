@@ -4,7 +4,10 @@ Questions not settled yet, with what is known and what would settle each. Settle
 [FINDINGS.md](FINDINGS.md) (same topics); a question moves there once it is answered.
 
 ## Compass markers
-- **NPC icons where nobody stands** (seen in game, 4c). Known: the map places an NPC at every spot they
+- **NPC icons where nobody stands** (seen in game, 4c). 5a clip: Siegmeyer stands at Sen's gate (his marker
+  there, 7 m) while his other spot 200 m away is empty; Logan, Lautrec and Frampt also have two spots each.
+  5b logs `NPC here` / `NPC spot empty` for every spot within 100 m and dims empty ones in the pin list
+  (assumed: the game has loaded everyone within 100 m). Known: the map places an NPC at every spot they
   can appear in the story; icons only show within 5 m of a loaded character. Assumed: disabled NPCs stay
   loaded at their old spot. Would settle it: the player's list of names, then an "enabled" flag on
   EnemyIns or the scripts' enable/disable events.

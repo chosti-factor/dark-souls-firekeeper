@@ -366,7 +366,41 @@ def entrances(data: GameData) -> list:
         found = collision_entrances(data)
     except (OSError, ValueError, KeyError, IndexError, struct.error):
         found = []
-    return found or approximate_entrances(data)
+    return merge_entrance_pairs(found or approximate_entrances(data))
+
+
+ENTRANCE_PAIR_REACH = 10.0   # metres: "A (from B)" and "B (from A)" this close are one crossing
+
+
+def merge_entrance_pairs(markers: list) -> list:
+    """Each crossing is found from both sides ("Sen's Fortress (from Undead Parish)" and "Undead Parish
+    (from Sen's Fortress)", 1 m apart): the compass showed both icons side by side (user, build 5a test:
+    "only one is necessary"). Pairs within ENTRANCE_PAIR_REACH become one marker "A / B" (names sorted)
+    halfway between; a side without a partner keeps its name."""
+    import re
+    parsed = []
+    for m in markers:
+        hit = re.fullmatch(r"(.*) \(from (.*)\)", m[1])
+        parsed.append((hit.group(1), hit.group(2)) if hit else None)
+    used = set()
+    out = []
+    for i, m in enumerate(markers):
+        if i in used:
+            continue
+        partner = None
+        if parsed[i]:
+            dst, src = parsed[i]
+            near = [j for j in range(len(markers)) if j not in used and j != i and parsed[j] == (src, dst)
+                    and math.dist(markers[j][3], m[3]) <= ENTRANCE_PAIR_REACH]
+            partner = min(near, key=lambda j: math.dist(markers[j][3], m[3])) if near else None
+        if partner is None:
+            out.append(m)
+            continue
+        used.add(partner)
+        other = markers[partner]
+        mid = tuple((a + b) / 2 for a, b in zip(m[3], other[3]))
+        out.append((m[0], " / ".join(sorted(parsed[i])), m[2], mid))
+    return out
 
 
 def collision_entrances(data: GameData) -> list:

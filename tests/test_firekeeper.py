@@ -253,3 +253,16 @@ class TestCollisions(unittest.TestCase):
         self.assertTrue(near("Demon Ruins (from Quelaag's Domain)", (130, -245, 130), 15))
         # Maps that overlap in space without being loaded together don't make entrances.
         self.assertFalse(any(n.startswith("Kiln of the First Flame (from Tomb") for n in names))
+
+
+class EntrancePairs(unittest.TestCase):
+    def test_both_sides_become_one(self):
+        from firekeeper import compass
+        out = compass.merge_entrance_pairs([
+            ("entrance", "Sen's Fortress (from Undead Parish)", "m15_00", (88.3, 14.6, 113.9)),
+            ("entrance", "Undead Parish (from Sen's Fortress)", "m10_01", (88.2, 15.1, 113.7)),
+            ("entrance", "Royal Wood (from Sanctuary Garden)", "m12_01", (976.6, -302.1, 635.5)),
+            ("entrance", "Undead Parish (from Sen's Fortress)", "m10_01", (300.0, 15.0, 113.0))])  # too far: kept
+        self.assertEqual([n for _, n, _, _ in out], ["Sen's Fortress / Undead Parish", "Royal Wood (from Sanctuary Garden)",
+                                                   "Undead Parish (from Sen's Fortress)"])
+        self.assertAlmostEqual(out[0][3][1], 14.85)
