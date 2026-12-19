@@ -47,7 +47,7 @@ Questions not settled yet, with what is known and what would settle each. Settle
 - **5b fixes** (measured offline, not seen in game): minimap 35 px higher, seams, one entrance per crossing,
   panel layout, NPC presence (TODO "Test build 5b").
 - **Character facing** for the arrow: not found in memory (PlayerIns rotation); the arrow shows the camera.
-- **Route to the objective (built as test build 7, not tested in game; TODO "Test build 7").** How it works
+- **Route to the objective (test build 7; short routes around the Parish followed in game, log only; TODO "Test build 7").** How it works
   and what the offline previews showed: FINDINGS "Minimap". Open:
   - Ladders: assumed linked (each map's MCG graph is one piece; Firelink's lift and Anor Londo's lifts come
     out as gate links in the previews); not seen in game. Doors that are shut (walls in collision but not
