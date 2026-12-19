@@ -57,6 +57,11 @@ Questions not settled yet, with what is known and what would settle each. Settle
     portal); the Asylum and the Abyss (Four Kings) have no link: no route there.
   - The search measures path length only (no penalty for drops, enemies or fog walls).
 
+- **Ways the game keeps shut (assumed, 2026-12-19).** The navmesh has no idea of doors, walls or passages
+  that open later in the story (build 7d clip: the route ran into a wall by Frampt). For now such navmesh
+  parts are left out by hand (route.py BLOCKED_PARTS, one so far). Open: which event flag opens each one,
+  so the add-on can bring it back once it's open; the `Route: stuck?` log line (7e) should find others.
+
 ## Look and style (build 6, decided; see FINDINGS "Look and style")
 - **Verdicts open:** sharpness at 4K, icon readability, effect wording for what's worn (build 6: "looks
   good" overall). Kerning: none (GDI reads no GPOS); only worth DirectWrite if spacing looks off.

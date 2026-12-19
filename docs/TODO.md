@@ -170,6 +170,10 @@ Installed 2026-12-19.
   user asked "in the clip, did you see where the path kept going but a wall blocked it?"): the line runs
   north up the steps past the two big pots just north of (-39.6, -54.9, 82.4), next to Frampt's spot, and
   into a stone wall between two pillars. Assumed: the passage to the Firelink Altar the game opens later.
+  User: "i guess temporarily block until we know more". Done: route.py BLOCKED_PARTS leaves out navmesh
+  part n0018B2_0000 (m10_02, 12 triangles), the only link from the shrine to that way down. Offline from
+  Frampt's steps after that: Kiln entrance 1613 m (some long way round, not checked), Undead Burg entrance
+  196 m, Andre 366 m, Crestfallen Warrior 35 m. Route file rewritten in the game folder (80759 triangles).
 
 ## Test build 7d: goal on its own level, unpin at 1 m, absent-NPC dump (what to try, what the log should say)
 

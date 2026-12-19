@@ -26,6 +26,12 @@ from .formats import bnd3, dcx, nvm
 
 SEAM_DISTANCE = 0.6     # metres: an open edge's ends this close to another open edge's ends = a seam
 GATE_LENGTH = 40.0      # metres: longer gate links are dropped (one of 297 m in Oolacile)
+# Navmesh parts left out of the route: ways the game keeps shut for part of the story, which the navmesh
+# doesn't know (build 7d clip: the line went up the steps by Frampt into a wall). Temporary until the
+# add-on can read when each one opens.
+BLOCKED_PARTS = {
+    ("m10_02", "n0018B2_0000"): "Firelink Shrine: passage north of Frampt down to the Firelink Altar",
+}
 
 
 def _rotate(v, rotation):
@@ -70,7 +76,7 @@ def build(game: Path, maps: dict) -> RouteGraph:
         files = {f.name.split("\\")[-1][:7]: f.data for f in bnd3.BND3.read(_payload(bnd_path)).files}
         rooms = [p for p in parts if p.type == 8]
         for room, part in enumerate(rooms):
-            if part.model not in files:
+            if part.model not in files or (map_id, part.name) in BLOCKED_PARTS:
                 continue
             mesh = nvm.read_nvm(files[part.model])
             v0, t0 = len(g.vertices), len(g.triangles)
