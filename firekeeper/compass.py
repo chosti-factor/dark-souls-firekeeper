@@ -366,7 +366,41 @@ def entrances(data: GameData) -> list:
         found = collision_entrances(data)
     except (OSError, ValueError, KeyError, IndexError, struct.error):
         found = []
-    return found or approximate_entrances(data)
+    return merge_entrance_pairs(found or approximate_entrances(data))
+
+
+ENTRANCE_PAIR_REACH = 10.0   # metres: "A (from B)" and "B (from A)" this close are one crossing
+
+
+def merge_entrance_pairs(markers: list) -> list:
+    """Each crossing is found from both sides ("Sen's Fortress (from Undead Parish)" and "Undead Parish
+    (from Sen's Fortress)", 1 m apart): the compass showed both icons side by side (user, build 5a test:
+    "only one is necessary"). Pairs within ENTRANCE_PAIR_REACH become one marker "A / B" (names sorted)
+    halfway between; a side without a partner keeps its name."""
+    import re
+    parsed = []
+    for m in markers:
+        hit = re.fullmatch(r"(.*) \(from (.*)\)", m[1])
+        parsed.append((hit.group(1), hit.group(2)) if hit else None)
+    used = set()
+    out = []
+    for i, m in enumerate(markers):
+        if i in used:
+            continue
+        partner = None
+        if parsed[i]:
+            dst, src = parsed[i]
+            near = [j for j in range(len(markers)) if j not in used and j != i and parsed[j] == (src, dst)
+                    and math.dist(markers[j][3], m[3]) <= ENTRANCE_PAIR_REACH]
+            partner = min(near, key=lambda j: math.dist(markers[j][3], m[3])) if near else None
+        if partner is None:
+            out.append(m)
+            continue
+        used.add(partner)
+        other = markers[partner]
+        mid = tuple((a + b) / 2 for a, b in zip(m[3], other[3]))
+        out.append((m[0], " / ".join(sorted(parsed[i])), m[2], mid))
+    return out
 
 
 def collision_entrances(data: GameData) -> list:
@@ -507,12 +541,12 @@ def write_markers(game: Path, target: Path) -> int:
 AREA_CELL = 4.0   # metres; the area map is a grid of AREA_CELL x AREA_CELL columns
 
 
-def write_areas(data: GameData, target: Path) -> int:
+def write_areas(data: GameData, target: Path, surfaces: list | None = None) -> int:
     """Area map for the stats panel: for every 4 m column (x, z) that an area's floor crosses, the
     floor's lowest and highest y. The add-on picks the column entry whose floor is nearest under the
     player. Ground collisions only; unnamed ground takes its map's default name."""
     cells = {}
-    for place, _, tris in ground_surfaces(data):
+    for place, _, tris in surfaces if surfaces is not None else ground_surfaces(data):
         for a, b, c, is_floor in tris:
             if not is_floor:
                 continue
@@ -528,6 +562,124 @@ def write_areas(data: GameData, target: Path) -> int:
         lines.append(f"{ix}\t{iz}\t{lo:.1f}\t{hi:.1f}\t{name}")
     target.write_text(f"# cell {AREA_CELL}\n" + "\n".join(lines) + "\n", encoding="utf-8")
     return len(lines)
+
+
+MINIMAP_CELL = 1.0     # metres per minimap cell
+MINIMAP_CHUNK = 32     # cells per chunk side
+MINIMAP_MERGE = 1.0    # floors of one map closer than this in one cell are one floor (slopes, doubled faces)
+
+
+def minimap_floors(surfaces: list) -> tuple:
+    """({(ix, iz): [(height, map index)]} sorted by height, map ids), from ground_surfaces(). A floor triangle gives a
+    height to every cell whose centre it covers (barycentric y); one too small to cover a centre gives its
+    centroid's cell the mean height, so thin walkways don't vanish."""
+    maps = sorted({map_id for _, map_id, _ in surfaces})
+    index = {m: i for i, m in enumerate(maps)}
+    cells: dict = {}
+    c = MINIMAP_CELL
+    for _, map_id, tris in surfaces:
+        mi = index[map_id]
+        for a, b, t, is_floor in tris:
+            if not is_floor:
+                continue
+            ax, az, bx, bz, tx, tz = a[0], a[2], b[0], b[2], t[0], t[2]
+            den = (bz - tz) * (ax - tx) + (tx - bx) * (az - tz)
+            if abs(den) < 1e-9:
+                continue
+            hit = False
+            for ix in range(math.floor(min(ax, bx, tx) / c), math.floor(max(ax, bx, tx) / c) + 1):
+                px = (ix + 0.5) * c
+                for iz in range(math.floor(min(az, bz, tz) / c), math.floor(max(az, bz, tz) / c) + 1):
+                    pz = (iz + 0.5) * c
+                    l1 = ((bz - tz) * (px - tx) + (tx - bx) * (pz - tz)) / den
+                    l2 = ((tz - az) * (px - tx) + (ax - tx) * (pz - tz)) / den
+                    l3 = 1.0 - l1 - l2
+                    if l1 >= -1e-6 and l2 >= -1e-6 and l3 >= -1e-6:
+                        cells.setdefault((ix, iz), []).append((l1 * a[1] + l2 * b[1] + l3 * t[1], mi))
+                        hit = True
+            if not hit:
+                key = (math.floor((ax + bx + tx) / 3 / c), math.floor((az + bz + tz) / 3 / c))
+                cells.setdefault(key, []).append(((a[1] + b[1] + t[1]) / 3, mi))
+    for key, floors in cells.items():
+        floors.sort()
+        merged: list = []
+        for h, mi in floors:
+            same = [k for k in range(len(merged)) if merged[k][1] == mi and h - merged[k][0] < MINIMAP_MERGE]
+            if same:
+                merged[same[-1]] = (h, mi)   # keep the higher end of a slope
+            else:
+                merged.append((h, mi))
+        cells[key] = merged[:255]
+    return cells, maps
+
+
+def write_minimap(data: GameData, target: Path, surfaces: list | None = None) -> tuple:
+    """Binary floor map for the add-on's minimap, little-endian:
+    "FKMM", u32 version 1, f32 cell size (m), u32 chunk side (cells);
+    u32 map count, then 8-byte map ids ("m10_01", zero padded);
+    u32 link count, then u16 pairs of map indices that the game loads together (connect collisions);
+    u32 chunk count, then per chunk: i32 chunk x, i32 chunk z, u32 floor count, u8 floors per cell
+    (side*side, cell index = z*side + x), then the floors in cell order: i16 height in decimetres, u8 map, u8 0.
+    Returns (cells, floors)."""
+    cells, maps = minimap_floors(surfaces if surfaces is not None else ground_surfaces(data))
+    index = {m: i for i, m in enumerate(maps)}
+    links = sorted(tuple(sorted(index[m] for m in pair)) for pair in map_links(data)
+                   if len(pair) == 2 and all(m in index for m in pair))
+    side = MINIMAP_CHUNK
+    chunks: dict = {}
+    for (ix, iz), floors in cells.items():
+        chunks.setdefault((ix // side, iz // side), {})[(ix % side, iz % side)] = floors
+    out = bytearray(b"FKMM" + struct.pack("<IfI", 1, MINIMAP_CELL, side))
+    out += struct.pack("<I", len(maps))
+    for m in maps:
+        out += m.encode("ascii")[:8].ljust(8, b"\0")
+    out += struct.pack("<I", len(links))
+    for a, b in links:
+        out += struct.pack("<HH", a, b)
+    out += struct.pack("<I", len(chunks))
+    total = 0
+    for (cx, cz), chunk in sorted(chunks.items()):
+        counts = bytearray(side * side)
+        body = bytearray()
+        for lz in range(side):
+            for lx in range(side):
+                floors = chunk.get((lx, lz), ())
+                counts[lz * side + lx] = len(floors)
+                for h, mi in floors:
+                    body += struct.pack("<hBB", max(-32768, min(32767, round(h * 10))), mi, 0)
+        n = len(body) // 4
+        total += n
+        out += struct.pack("<iiI", cx, cz, n) + counts + body
+    target.write_bytes(bytes(out))
+    return len(cells), total
+
+
+def read_minimap(path: Path) -> dict:
+    """The file write_minimap writes, back as {"cell", "maps", "links", "cells": {(ix, iz): [(height, map id)]}}."""
+    raw = path.read_bytes()
+    if raw[:4] != b"FKMM":
+        raise ValueError("not a minimap file")
+    _, cell, side = struct.unpack_from("<IfI", raw, 4)
+    pos = 16
+    (nmaps,) = struct.unpack_from("<I", raw, pos); pos += 4
+    maps = [raw[pos + 8 * i:pos + 8 * i + 8].rstrip(b"\0").decode("ascii") for i in range(nmaps)]
+    pos += 8 * nmaps
+    (nlinks,) = struct.unpack_from("<I", raw, pos); pos += 4
+    links = [struct.unpack_from("<HH", raw, pos + 4 * i) for i in range(nlinks)]
+    pos += 4 * nlinks
+    (nchunks,) = struct.unpack_from("<I", raw, pos); pos += 4
+    cells = {}
+    for _ in range(nchunks):
+        cx, cz, n = struct.unpack_from("<iiI", raw, pos); pos += 12
+        counts = raw[pos:pos + side * side]; pos += side * side
+        for k, count in enumerate(counts):
+            if count:
+                floors = []
+                for _ in range(count):
+                    h, mi, _ = struct.unpack_from("<hBB", raw, pos); pos += 4
+                    floors.append((h / 10, maps[mi]))
+                cells[(cx * side + k % side, cz * side + k // side)] = floors
+    return {"cell": cell, "maps": maps, "links": links, "cells": cells}
 
 
 def write_effects(data: GameData, target: Path) -> int:
@@ -584,6 +736,9 @@ if __name__ == "__main__":
     kinds = collections.Counter(line.split("\t")[0] for line in out.read_text(encoding="utf-8").splitlines())
     print(f"Wrote {count} markers: " + ", ".join(f"{k} {n}" for k, n in kinds.items()))
     data = GameData(game_dir)
-    print(f"Wrote {write_areas(data, game_dir / 'FirekeeperCompass-areas.tsv')} area cells, "
+    surfaces = ground_surfaces(data)
+    cells, floors = write_minimap(data, game_dir / "FirekeeperCompass-minimap.bin", surfaces)
+    print(f"Wrote the minimap: {cells} cells, {floors} floors")
+    print(f"Wrote {write_areas(data, game_dir / 'FirekeeperCompass-areas.tsv', surfaces)} area cells, "
           f"{write_effects(data, game_dir / 'FirekeeperCompass-effects.tsv')} effects, "
           f"{write_equipment(data, game_dir / 'FirekeeperCompass-equipment.tsv')} equipment weights")

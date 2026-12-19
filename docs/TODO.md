@@ -57,10 +57,23 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   (Reusing code needs the user's OK, given here, AND a licence that allows it in this public repo: not
   checked yet; the check was stopped.) Build 4e: kind "merchant" (Merchants and blacksmiths, coin icon)
   = NPCs matching a ShopLineupParam owner; LB/RB no longer switch pages. Waiting: names of NPC icons where
-  nobody stands. Minimap: estimate given after the 2026-12-19 doc sweep (see Next), waiting for a go.
+  nobody stands. Minimap: estimate given after the 2026-12-19 doc sweep; go given, built as 5a/5b (see below).
   And (user): "also, change the distance to 100m vs 120m, and for bosses, 50m". Done in 4e: marker range
   100 m, bosses and fog gates (same kind) 50 m; new settings keys MarkerRange/BossRange (the old saved
   Range=120 is ignored).
+- Minimap go-ahead (user, 2026-12-19): after the 5a plan, asked "are you using inspo or code from the mods i
+  suggested?" (answer: neither yet, I hadn't opened them), then "ye" (read them first), then "check the source
+  for wayfarers first, it's in my downloads", then "build". After the 5a test: "look at logs. i also took two
+  clips ... the first clip shows an npc which appears in game, which may help you narrow down those who don't.
+  it also shows the objective menu opened by the back key. it will show some misalignment between the
+  character and objective windows, also show that the text with the key instructions at the bottom doesn't fit
+  the window. the second clip is to show that both entrance icons appear in the compass when approaching an
+  entrance/exit and only one is necessary. both clips show the map, which looks nice." Then "Yes, build 5b".
+- Style (user, 2026-12-19, word for word): "also, let's talk style. i think the color palette you're using is
+  not bad, it sorta fits the Dark Souls style, but the font and some icons don't really fit. Any font/icon
+  suggestions that could fit better in the compass, menus, and map we're adding? As simple/clean as we can
+  while still fitting with the Dark Souls aesthetic?" Then: "or does this fit better in the main chat?"
+  (agreed: yes, decide it there after 5b is merged; suggestions in RESEARCH "Look and style").
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
@@ -92,6 +105,41 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Log: character positions and the effect list found; weapons missing from the load sum (id clash); effects flickered. No visual verdict yet. |
 | 4d | Load sum includes weapons (ids keyed by kind); effect list walked from its own node (no flicker). Not yet tested. |
 | 4e | Merchants and blacksmiths as their own kind (coin icon, own page and switch); pages only with D-pad left/right. 4c seen: icon count "much better"; some person icons still where nobody is. |
+| 5b | Fixes from the 5a clips: minimap 35 px higher and no seams; one entrance marker per crossing ("A / B"); character panel level with the pin list, sized to its text, Effects wrapped; key line on two lines; NPC spots nobody stands at dimmed "(not here)" and logged. Not yet tested. |
+| 5a | Minimap (bottom right) from the collision floors. Tested 2026-12-19 (log + 2 clips, Undead Parish / Sen's Fortress gate). User: "both clips show the map, which looks nice". Log: 0.24-0.87 ms per frame, floor 0.0 m under you, map flips m10_01/m15_00 at Sen's gate (the seam, harmless). Clips: the area name under the map overlaps the souls counter's box; faint horizontal seams between the map's row quads. Also seen: the character panel's top isn't level with the pin list and its Effects line runs out of its box; the pin list's key line ("B: close") runs past the window; both entrance markers of one crossing show side by side (user: "only one is necessary"); Siegmeyer stands at Sen's gate (his marker 7 m) while his other spot (200 m) is empty. The log's start line still said "test build 4d" (label not raised since 4d). |
+
+## Test build 5b: fixes from the 5a clips (what to try, what the log should say)
+
+| Try | Expect on screen | Expect in the log |
+|---|---|---|
+| Load a character | Minimap ~35 px higher (at 1080p): the area name clears the souls box; no faint lines across the map | `Firekeeper Compass test build 5b started` |
+| Sen's Fortress gate (or any crossing) | ONE green doorway, named "Sen's Fortress / Undead Parish" (98 entrance markers became 50) | (nothing) |
+| Open the pin list (Back) | Character panel's top level with the list's; panel as wide as its longest line, Effects wrapping onto more lines; the key line on two lines inside the box | (nothing) |
+| NPC page near NPC spots (within 100 m) | Spots where nobody stands: dimmed, "(not here)" | `NPC here: <name> ...` / `NPC spot empty: <name> (npc, mXX_YY at x y z), nearest loaded character N m, M loaded` once per change; again after each load |
+
+Send the log: the `NPC spot empty` lines are the list of placeholder spots (no names to note by hand).
+
+## Test build 5a: minimap (what to try, what the log should say)
+
+Data: `python -m firekeeper.compass "<game folder>"` now also writes `FirekeeperCompass-minimap.bin`
+(1 m cells, every floor height per cell; 7.4 MB). Offline previews looked readable at Firelink, the
+Depths/Burg and the Archives; on steep Blighttown ramps step lines were raised from 1.2 to 2 m to avoid
+stripes (measured on previews, not seen in game).
+
+| Try | Expect on screen | Expect in the log |
+|---|---|---|
+| Load a character | Round map bottom right, ~270 px at 1080p, above the souls counter: floors around you (40 m), white arrow in the centre pointing up, N on the rim, the area name under it | `Minimap: 1013 chunks, 1598081 floors, 17 maps, ... links, cell 1.0 m`, then `Minimap: first position (...), map m10_02, disc 270 px at (...)` |
+| Turn the camera | The map turns so up = where the camera looks; N moves round the rim | (nothing) |
+| Firelink: walk up the hill toward the aqueduct / Undead Burg | Ground under you bright; the hill above shows faint grey-blue until you climb it; ledges as dark lines | `Minimap: now on m10_01 ...` when crossing into the Burg |
+| Go down somewhere stacked (Depths, Blighttown, Anor Londo inside) | Floors over your head cut away; floors far below darker; nothing deeper than 30 m | Every 10 s: `Minimap: map mXX_YY, N cells drawn + M above, floor X m under you, K markers, pin ..., T ms` |
+| Pin something far away (Back, A) | Gold arrow on the rim pointing its way with "123 m" and an up/down arrow; when within ~36 m, its icon on the map with a gold ring | `pin '<name>' ... off the map` / `on the map` in the 10-s line |
+| Near bonfires, merchants, items | Their icons on the map (same rules as the bar); half-bright when more than 8 m higher or lower, with a small up/down arrow | (nothing) |
+| Open a menu, a loading screen | Minimap hidden with the bar | (nothing) |
+| Settings: untick "Show minimap"; tick north up; change range, size, opacity | Gone / north stays up and the arrow turns instead / scale changes; kept after a restart | (nothing) |
+| Performance | No stutter | the 10-s line's `T ms` (my guess: under 1 ms) |
+
+Tell me: is it readable in Blighttown and the Depths, is it the right size and place, wrong map at seams
+(`now on ...` flipping back and forth), and anywhere the floors look wrong.
 
 ## Test build 4c: what to try, what the log should say
 
@@ -141,13 +189,16 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
 4. Release: version 0.2.0 with the add-on in the release (the GitHub build now builds it).
 5. NPC icons where nobody stands (4c): the user will note names next run. Then: find an "enabled" flag on
    EnemyIns, or the scripts' enable/disable events.
-6. Minimap toward the objective (asked 2026-12-19; ESTIMATE, not started): Firekeeper bakes the collision
+6. Minimap toward the objective (asked 2026-12-19; build 5a, see its test table). Route: see RESEARCH.
+   Original estimate: Firekeeper bakes the collision
    floors into a fine height grid (like the area map, ~2 m cells); the add-on draws the floors around you
    within a height band (DS stacks floors), you, facing, markers and the pinned objective's direction.
    About 1-2 days of my work plus 2-3 test rounds. A drawn route to the objective needs pathfinding (on
    that grid, approximate: ladders, drops and elevators would fail; or on the game's navmesh, a new format)
    = 1-2 days more. Best in a fresh session (the Havok session's brief style). Earlier estimate "3-6 weeks"
    (2026-12-18, FINDINGS "Compass design") was before the collision shapes could be read.
+6b. Look and style: fonts and icons (RESEARCH "Look and style"), for the main chat after the minimap branch
+   is merged (touches most of compass/src/main.cpp).
 7. Character panel: effect names only for effects with an icon; check 4d's list and equip load in game.
 8. Draft dark-souls-modding skill updates for the user (PlayerGameData layout, equip id overlap, effect
    list nodes, character position path, MenuMan+0x50, hkx format, map default place, hit filter 8).

@@ -158,6 +158,7 @@ Area entrances, in more detail:
   Izalith 5, Burg/Darkroot Basin 4 up Havel's tower, Great Hollow/Ash Lake 4 in the trunk, Darkroot
   Garden/Basin 3, Burg/Firelink 2 along the aqueduct); Battle of Stoicism + Gazebo / Township (arena
   geometry); Firelink/Valley of Drakes (a wall contact near the New Londo stairs); Firelink/Firelink Altar.
+- **One marker per crossing (5b):** each crossing is found from both sides ("A (from B)" and "B (from A)", about 1 m apart); the compass showed both icons (5a clip at Sen's gate; user: "only one is necessary"). Pairs within 10 m became one marker "A / B" halfway between: 98 -> 50 markers (2 with no partner keep their name). Measured.
 - **Missing by design:** transitions with no ground between the areas (elevators such as the one to New
   Londo, the bats to Anor Londo, paintings, warps).
 - **Dropped methods:** collision parts carry the place-name id but their shapes are in the Havok files,
@@ -178,6 +179,11 @@ Area entrances, in more detail:
 Other files Firekeeper writes for the add-on:
 - `-areas.tsv`: 4 m columns of each area's floor height range (unnamed ground = the map default), for the
   Area line: 69225 columns in the file, 48676 (x, z) cells and 32 areas once loaded in the add-on.
+- `-minimap.bin`: the minimap's floors (format in `write_minimap`, firekeeper/compass.py). 1 m cells, every
+  floor height in a cell (decimetres) with its map; floors of one map within 1 m in a cell are one (the
+  higher end kept). 660k cells, 1.6M floors, up to 33 floors in one cell, 7.4 MB, ~10 s to bake. Also the
+  maps the game loads together (connect collisions), so overlapping maps that don't link (the Kiln over the
+  Tomb) aren't drawn together. Measured.
 - `-effects.tsv`: every SpEffectParam row (851), with its icon and name; 94 have an icon (iconId ≥ 0:
   rings, spells, items), and only those are shown.
 - `-equipment.tsv`: weapon, armour and ring weights (1610), keyed by kind and id.
@@ -244,6 +250,39 @@ addresses (a few days, a guess) and format readers.
   at 144727fa (IMGUI_VERSION 1.93.1).
 - **Quest Objectives (planned):** route steps in our own words, ticked from event flags. Generic
   walkthrough wording is fine; terms an author coined are reworded.
+
+## Minimap: decisions and why
+
+- **Request (user, 2026-12-19):** "how much work would it be to draw a minipap to the obejctive?" with three
+  Skyrim mods for inspiration. Build 5a seen in game 2026-12-19 at the Undead Parish / Sen's Fortress gate
+  (log + 2 clips); user: "both clips show the map, which looks nice". Blighttown, the Depths and Anor Londo
+  not seen in game yet (offline previews only).
+- **Cost (measured, 5a log, 4K screen):** 0.24-0.87 ms per frame for 2,250-4,200 cells drawn.
+- **Which map you're on (measured):** the floor nearest under your feet. At Sen's gate it switched between
+  Undead Parish (m10_01) and Sen's Fortress (m15_00) three times while standing in the gateway: harmless,
+  the two maps are linked so the same floors show.
+- **Drawn from the collision floors,** not the game's map textures (DSR has no in-game map). Each 1 m cell
+  shows the highest floor at most 2 m above your feet: what's over your head is cut away (Detailed
+  MiniMap's cutaway idea). Floors near your height bright, darker further down, gone past 30 m. A cell
+  with nothing below but a floor up to 10 m above shows it faint (stairs, hills going up). Lines: edge of
+  the ground; steps 2–4 m (thin); drops over 4 m (thick). Only the map you stand on (the floor nearest
+  under your feet) and the maps linked to it. My picks, measured on offline previews.
+- **No anti-aliasing on the map's cells:** with it, ImGui's soft quad edges left faint lines between the rows (5a clip, 4K). Turned off for the cell fill only (5b).
+- **Steps at 2 m, not 1.2 m:** floor triangles go up to 60° (|ny| ≥ 0.5), so steep ramps climb ~1.7 m per
+  cell; at 1.2 m Blighttown's ramps were striped with lines (offline preview, measured).
+- **Place and size (my picks):** round, bottom right above the souls counter (5b: 35 px higher at 1080p; at 5a's place the area name sat on the souls box, seen in a clip) (HP top left, objectives top
+  right, items bottom left), 270 px across at 1080p, 40 m around you; turns with the camera (option: north
+  up). Settings: on/off, north up, range 20–100 m, size 0.5–2, opacity. Hides with the bar.
+- **Markers:** same kinds and rules as the bar (NPC icons only where someone stands, items within the item
+  range); half-bright with an up/down arrow when more than 8 m / 4 m higher or lower. Pinned: icon with a
+  gold ring on the map, or a gold arrow on the rim (first pin: with distance and up/down).
+- **Player arrow = the camera's direction:** the character's own facing isn't read from memory yet.
+- **Reference mods (ideas only):** Detailed MiniMap (GitHub Neutral9/DetailedMiniMap, also Nexus 194402) is
+  GPL-3.0: its code can't be used without making this repo GPL. It renders the loaded 3D meshes from above
+  into a texture, with a cutaway above the head and quest targets pinned to the rim. The Wayfarer's Vantage
+  (Nexus 200047; the user's download "Source And Modders Guide") states no licence, so no code may be
+  used. It bakes one terrain height per point (outdoor relief, contours, tilt), which doesn't fit stacked
+  floors; its route search is in RESEARCH (Minimap).
 
 ## Character panel
 
@@ -419,6 +458,9 @@ when those are absent.
   the files are silently inactive. Move the files up one level and deploy again.
   After every install, check the game folder for mod-named subfolders with links (old links dangle until
   the next Deploy).
+- **Worktrees lack `data/`:** Paramdex is git-ignored, so `python -m firekeeper.compass` run from a git
+  worktree writes markers without items and fails on the effects file (seen 2026-12-19: 288 markers instead
+  of 708). Link the main checkout's `data` into the worktree first (a junction), then rerun.
 - **Steam "Verify integrity":** it silently replaces every non-original file in the game folder. Never run
   it with Vortex links deployed (Steam could write through them into the mods). Before one, list EVERY
   non-original file (compare dates with the Steam install date), not just `*.bak`/`.vortex_backup`/
