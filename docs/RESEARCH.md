@@ -53,7 +53,7 @@ Questions not settled yet, with what is known and what would settle each. Settle
   by a local search on the fine cells; A* on the coarse graph toward the first pin, refined near the player,
   redone when you leave the line. Fails where the floors don't connect: ladders, lifts, elevators, warps,
   doors that are walls in collision. Those need the game's navigation data (each map folder has `<map>.nvmbnd.dcx`,
-  `.mcg`, `.mcp` and a text `.nvmdump`; seen, formats not decoded; the mcg/mcp pair is assumed to be the
+  `.mcg`, `.mcp` and a text `.nvmdump`; 18 map folders have the nvmbnd/mcg/mcp set (counted 2026-12-19; m10_01: mcg 22.8 KB, mcp 5.0 KB, nvmdump 19.9 KB); formats not decoded; 6d logs the navmesh classes and objects in memory; the mcg/mcp pair is assumed to be the
   navmesh's room graph) or hand-made links (ladder objects from the map files could give some). 1–2 days, plus the
   navmesh if needed.
 

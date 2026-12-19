@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -515,8 +516,13 @@ namespace
 		std::sort(closest.begin(), closest.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
 		std::string ns;
 		for (size_t k = 0; k < closest.size() && k < 6; ++k) { char t[80]; std::snprintf(t, sizeof(t), " %.1f m (%.1f %.1f %.1f)", closest[k].first, closest[k].second.x, closest[k].second.y, closest[k].second.z); ns += t; }
-		logf("Characters' position path: #%d %s, %d of %zu characters on a floor at distinct spots%s; scores (on floor / read):%s; nearest to you:%s",
-			best, path_name(g_pos_cands[best]).c_str(), best_score, enemies.size(), floors ? "" : " (no minimap file: floors not checked)", scores.c_str(), ns.c_str());
+		// Test build 6d: says whether the choice matches the last one (steady across loads?).
+		static std::string last_name;
+		const std::string name = path_name(g_pos_cands[best]);
+		const char *same = last_name.empty() ? " (first choice this session)" : name == last_name ? " (same as the last choice)" : " (CHANGED from the last choice)";
+		logf("Characters' position path%s: #%d %s, %d of %zu characters on a floor at distinct spots%s; scores (on floor / read):%s; nearest to you:%s",
+			same, best, name.c_str(), best_score, enemies.size(), floors ? "" : " (no minimap file: floors not checked)", scores.c_str(), ns.c_str());
+		last_name = name;
 	}
 
 	std::vector<uintptr_t> g_enemies;
@@ -640,8 +646,131 @@ namespace
 			looked, seen.size(), nhits, nhits ? hits.c_str() : " (none)");
 	}
 
+	// ---------- navmesh classes (test build 6d, for the pathfinding work) ----------
+	// Lists the game's navigation classes by RTTI name and counts their live objects reachable from
+	// WorldChrManImp (3 steps); static slots too. Once a session, logged only.
+	void navmesh_probe()
+	{
+		std::vector<std::string> names;
+		const char *lo = reinterpret_cast<const char *>(g_mod.data.lo), *hi = reinterpret_cast<const char *>(g_mod.data.hi);
+		for (const char *q = lo; q + 8 < hi && names.size() < 80; ++q)
+		{
+			if (q[0] != '.' || q[1] != '?' || q[2] != 'A' || q[3] != 'V') continue;
+			std::string n;
+			for (const char *c = q + 4; c < hi && *c && n.size() < 120; ++c) n += *c;
+			if (n.rfind("?$", 0) == 0) continue;
+			if (n.find("Navi") == std::string::npos && n.find("NavMesh") == std::string::npos && n.find("Nvm") == std::string::npos && n.find("hkai") == std::string::npos) continue;
+			if (auto at = n.find("@@"); at != std::string::npos) n.resize(at);
+			names.push_back(n);
+		}
+		std::unordered_map<uintptr_t, std::string> vts; std::string slots;
+		for (const std::string &n : names)
+			if (const uintptr_t vt = g_mod.vtable_of(n.c_str()))
+			{
+				vts[vt] = n;
+				const auto sl = g_mod.slots_pointing_to(vt);
+				if (!sl.empty()) { char t[200]; std::snprintf(t, sizeof(t), "; %s: %zu static slot(s), first exe+%llX", n.c_str(), sl.size(), (unsigned long long)(sl.front() - g_mod.base)); slots += t; }
+			}
+		struct Hit { int count = 0; std::string first; };
+		std::map<std::string, Hit> hits;
+		if (const uintptr_t wcm = world_chr_man())
+		{
+			struct Item { uintptr_t at; std::vector<size_t> path; };
+			std::vector<Item> layer = { { wcm, {} } };
+			std::set<uintptr_t> seen;
+			for (int depth = 0; depth <= 3; ++depth)
+			{
+				std::vector<Item> next;
+				for (const Item &it : layer)
+				{
+					const size_t size = depth == 0 ? 0x8000 : depth == 1 ? 0x2000 : 0x800;
+					std::vector<uintptr_t> b(size / 8);
+					if (!mem::copy(it.at, b.data(), size)) continue;
+					for (size_t k = 0; k < b.size(); ++k)
+					{
+						const uintptr_t ptr = b[k];
+						if (!mem::plausible_ptr(ptr) || !seen.insert(ptr).second) continue;
+						uintptr_t vt = 0;
+						if (mem::read(ptr, vt))
+							if (auto f = vts.find(vt); f != vts.end())
+							{
+								Hit &h = hits[f->second];
+								if (h.count++ == 0)
+								{
+									h.first = "WorldChrManImp";
+									for (size_t x : it.path) { char t[24]; std::snprintf(t, sizeof(t), "->+0x%zX", x); h.first += t; }
+									char t[24]; std::snprintf(t, sizeof(t), "->+0x%zX", k * 8); h.first += t;
+								}
+							}
+						if (depth < 3 && next.size() < 20000) { Item n{ ptr, it.path }; n.path.push_back(k * 8); next.push_back(std::move(n)); }
+					}
+				}
+				layer = std::move(next);
+			}
+		}
+		std::string all; for (const std::string &n : names) all += " " + n;
+		std::string live; for (auto &[n, h] : hits) { char t[300]; std::snprintf(t, sizeof(t), "; %s x%d (first at %s)", n.c_str(), h.count, h.first.c_str()); live += t; }
+		logf("Navmesh classes (%zu):%s", names.size(), all.empty() ? " none" : all.c_str());
+		logf("Navmesh static slots:%s", slots.empty() ? " none" : slots.c_str());
+		logf("Navmesh objects reachable from WorldChrManImp (3 steps):%s", live.empty() ? " none" : live.c_str());
+	}
+
+	// ---------- the game's own equip load (test build 6d) ----------
+	// Our panel shows a computed load ("*" when the maximum is the formula). The game shows its own figure in
+	// the equipment menu, so when a game menu opens, everything reachable from MenuMan (3 steps) is searched
+	// for floats equal to our sum and to our maximum; hits logged (at most 3 menu openings a session).
+	float g_last_sum = -1, g_last_max = -1;
+	void equip_load_probe()
+	{
+		static int runs = 0; static bool was_open = false;
+		const bool open = probe::view().menu_open;
+		const bool opened = open && !was_open;
+		was_open = open;
+		if (!opened || runs >= 3 || g_last_sum <= 0) return;
+		++runs;
+		static const auto slots = g_mod.slots_pointing_to(g_mod.vtable_of("MenuMan@NS_FRPG"));
+		uintptr_t mm = 0;
+		if (slots.empty() || !mem::read(slots.front(), mm)) { logf("Equip-load search in menus: MenuMan not found"); return; }
+		std::this_thread::sleep_for(std::chrono::milliseconds(1500)); // let the menu fill in
+		struct Item { uintptr_t at; std::vector<size_t> path; };
+		std::vector<Item> layer = { { mm, {} } };
+		std::set<uintptr_t> seen; std::string found; int n = 0;
+		for (int depth = 0; depth <= 3; ++depth)
+		{
+			std::vector<Item> next;
+			for (const Item &it : layer)
+			{
+				const size_t size = depth == 0 ? 0x2000 : 0x1000;
+				std::vector<uint8_t> b(size);
+				if (!mem::copy(it.at, b.data(), size)) continue;
+				for (size_t o = 0; o + 4 <= size; o += 4)
+				{
+					float f; std::memcpy(&f, &b[o], 4);
+					const bool is_sum = std::fabs(f - g_last_sum) < 0.06f, is_max = g_last_max > 0 && std::fabs(f - g_last_max) < 0.06f;
+					if ((is_sum || is_max) && n < 16)
+					{
+						std::string ps = "MenuMan"; for (size_t x : it.path) { char t[24]; std::snprintf(t, sizeof(t), "->+0x%zX", x); ps += t; }
+						char t[240]; std::snprintf(t, sizeof(t), "; %s %.2f at %s +0x%zX (%s)", is_sum ? "load" : "max", f, ps.c_str(), o, g_mod.class_of(it.at).c_str());
+						found += t; ++n;
+					}
+				}
+				if (depth == 3) continue;
+				for (size_t o = 0; o + 8 <= size; o += 8)
+				{
+					uintptr_t ptr; std::memcpy(&ptr, &b[o], 8);
+					if (mem::plausible_ptr(ptr) && seen.insert(ptr).second && next.size() < 8000) { Item x{ ptr, it.path }; x.path.push_back(o); next.push_back(std::move(x)); }
+				}
+			}
+			layer = std::move(next);
+		}
+		logf("Equip-load search in menus (menu opened, our load %.2f, our max %.2f): %zu objects, %d hits%s",
+			g_last_sum, g_last_max, seen.size(), n, n ? found.c_str() : " (none: open the equipment screen itself next time)");
+	}
+
 	void update_live(double t)
 	{
+		equip_load_probe();
+		{ static bool probed = false; if (!probed && g_pos_learnt && !g_enemies.empty()) { navmesh_probe(); probed = true; } }
 		learn_position_path();
 		{
 			std::pair<std::string, Vec3> job; bool have = false;
@@ -737,9 +866,9 @@ namespace
 				if (!g_game_load_found) search_game_load(sum);
 				last_sum = sum;
 			}
-			v.load = sum;
+			v.load = sum; g_last_sum = sum;
 			int32_t endurance = 0;
-			if (mem::read(g_pgd + 0x50, endurance) && endurance >= 1 && endurance <= 99) { v.max_load = (40.f + endurance) * factor; v.max_is_formula = true; }
+			if (mem::read(g_pgd + 0x50, endurance) && endurance >= 1 && endurance <= 99) { v.max_load = (40.f + endurance) * factor; v.max_is_formula = true; g_last_max = v.max_load; }
 			if (g_game_load_found)
 			{
 				float f[5] = {};
