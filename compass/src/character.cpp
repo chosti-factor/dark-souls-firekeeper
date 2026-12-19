@@ -520,14 +520,34 @@ namespace
 	}
 
 	std::vector<uintptr_t> g_enemies;
-	void scan_enemies()
+	// Classes and depth the scan accepts. EnemyIns two steps from WorldChrManImp at first; a deep search
+	// (look_for, below) adds the class and depth where an NPC who wasn't found turns up (6b: Andre wasn't
+	// among the 96 EnemyIns collected while the player stood 3 m from his spot).
+	std::set<uintptr_t> g_extra_vts;
+	int g_scan_depth = 2;
+	constexpr size_t kScanCap = 60000; // objects looked at per scan (build 6b: 8000, maybe too few)
+	bool is_character(uintptr_t p)
+	{
+		uintptr_t v = 0;
+		return mem::plausible_ptr(p) && mem::read(p, v) && (v == g_vt_enemy || g_extra_vts.count(v));
+	}
+
+	uintptr_t world_chr_man()
 	{
 		uintptr_t wcm = 0;
 		static const auto slots = g_mod.slots_pointing_to(g_mod.vtable_of("WorldChrManImp@NS_FRPG"));
-		if (slots.empty() || !mem::read(slots.front(), wcm)) return;
+		if (slots.empty() || !mem::read(slots.front(), wcm)) return 0;
+		return wcm;
+	}
+
+	void scan_enemies()
+	{
+		const uintptr_t wcm = world_chr_man();
+		if (!wcm) return;
 		std::set<uintptr_t> found, seen;
 		std::vector<uintptr_t> layer = { wcm };
-		for (int depth = 0; depth <= 2; ++depth)
+		bool capped = false;
+		for (int depth = 0; depth <= g_scan_depth; ++depth)
 		{
 			std::vector<uintptr_t> next;
 			for (uintptr_t at : layer)
@@ -537,20 +557,91 @@ namespace
 				if (!mem::copy(at, b.data(), size)) continue;
 				for (uintptr_t ptr : b)
 				{
-					if (!mem::plausible_ptr(ptr) || !seen.insert(ptr).second || seen.size() > 8000) continue;
-					if (vt_is(ptr, g_vt_enemy)) found.insert(ptr);
-					else if (depth < 2) next.push_back(ptr);
+					if (!mem::plausible_ptr(ptr) || seen.count(ptr)) continue;
+					if (seen.size() >= kScanCap) { capped = true; break; }
+					seen.insert(ptr);
+					if (is_character(ptr)) found.insert(ptr);
+					else if (depth < g_scan_depth) next.push_back(ptr);
 				}
 			}
 			layer = std::move(next);
 		}
-		if (found.size() != g_enemies.size()) logf("Loaded characters (EnemyIns): %zu", found.size());
+		if (found.size() != g_enemies.size())
+			logf("Loaded characters: %zu (%zu objects looked at%s, depth %d, %zu extra classes)", found.size(), seen.size(), capped ? ", CAP HIT" : "", g_scan_depth, g_extra_vts.size());
 		g_enemies.assign(found.begin(), found.end());
+	}
+
+	// ---------- deep search for an NPC who wasn't found ----------
+	// The compass asks when the player stands within 8 m of an NPC spot where no loaded character was found.
+	// Everything reachable from WorldChrManImp in 3 pointer steps (bigger blocks) is checked with every
+	// player position path: objects within 4 m of the spot (not the player) are logged with their class and
+	// how they're reached, and their class and depth are added to the scan when it's a character class.
+	std::mutex g_look_lock;
+	std::vector<std::pair<std::string, Vec3>> g_look_queue;
+
+	void deep_find(const std::string &name, const Vec3 &spot)
+	{
+		const uintptr_t wcm = world_chr_man();
+		if (!wcm || g_pos_cands.empty()) return;
+		Vec3 me; probe::live_position(me);
+		struct Item { uintptr_t at; std::vector<size_t> path; };
+		std::vector<Item> layer = { { wcm, {} } };
+		std::set<uintptr_t> seen;
+		std::string hits; int nhits = 0; size_t looked = 0;
+		for (int depth = 0; depth <= 3 && seen.size() < 200000; ++depth)
+		{
+			std::vector<Item> next;
+			for (const Item &it : layer)
+			{
+				const size_t size = depth == 0 ? 0x8000 : depth == 1 ? 0x2000 : 0x800;
+				std::vector<uintptr_t> b(size / 8);
+				if (!mem::copy(it.at, b.data(), size)) continue;
+				for (size_t k = 0; k < b.size(); ++k)
+				{
+					const uintptr_t ptr = b[k];
+					if (!mem::plausible_ptr(ptr) || ptr == g_player || !seen.insert(ptr).second) continue;
+					uintptr_t vt = 0;
+					if (mem::read(ptr, vt) && g_mod.rdata.contains(vt, 8))
+					{
+						++looked;
+						for (int c = 0; c < int(g_pos_cands.size()); ++c)
+						{
+							Vec3 q;
+							if (!read_path(ptr, g_pos_cands[c].path, g_pos_cands[c].off, q)) continue;
+							const float dx = q.x - spot.x, dy = q.y - spot.y, dz = q.z - spot.z;
+							const float mx = q.x - me.x, my = q.y - me.y, mz = q.z - me.z;
+							if (dx * dx + dy * dy + dz * dz > 16.f || mx * mx + my * my + mz * mz < 0.25f) continue;
+							const std::string cls = g_mod.class_of(ptr);
+							std::string ps = "WorldChrManImp"; for (size_t x : it.path) { char t[24]; std::snprintf(t, sizeof(t), "->+0x%zX", x); ps += t; }
+							char t[400];
+							std::snprintf(t, sizeof(t), "; %s (%s->+0x%zX, depth %d), path #%d, %.1f m from the spot, at (%.1f %.1f %.1f)%s",
+								cls.empty() ? "?" : cls.c_str(), ps.c_str(), k * 8, depth, c, std::sqrt(dx * dx + dy * dy + dz * dz), q.x, q.y, q.z,
+								g_enemy_path == c ? " (the chosen path)" : "");
+							if (nhits < 12) hits += t;
+							++nhits;
+							if (cls.find("Ins@") != std::string::npos && vt != g_vt_enemy && g_extra_vts.insert(vt).second) hits += " -> class added to the scan";
+							if (cls.find("Ins@") != std::string::npos && depth > g_scan_depth && depth <= 3) { g_scan_depth = depth; hits += " -> scan depth raised"; }
+							break;
+						}
+					}
+					if (depth < 3 && next.size() < 20000) { Item n{ ptr, it.path }; n.path.push_back(k * 8); next.push_back(std::move(n)); } // bounded: ~40 MB read per step at most
+				}
+			}
+			layer = std::move(next);
+		}
+		logf("Looking for %s at (%.1f %.1f %.1f), you %.1f m away: %zu objects with a vtable looked at (%zu in all), %d within 4 m%s",
+			name.c_str(), spot.x, spot.y, spot.z, std::sqrt((me.x - spot.x) * (me.x - spot.x) + (me.y - spot.y) * (me.y - spot.y) + (me.z - spot.z) * (me.z - spot.z)),
+			looked, seen.size(), nhits, nhits ? hits.c_str() : " (none)");
 	}
 
 	void update_live(double t)
 	{
 		learn_position_path();
+		{
+			std::pair<std::string, Vec3> job; bool have = false;
+			{ std::lock_guard l(g_look_lock); if (!g_look_queue.empty()) { job = g_look_queue.front(); g_look_queue.erase(g_look_queue.begin()); have = true; } }
+			if (have && g_pos_learnt) { deep_find(job.first, job.second); g_next_enemy_scan = 0; }
+		}
 		if (t >= g_next_enemy_scan)
 		{
 			scan_enemies(); g_next_enemy_scan = t + 5;
@@ -561,9 +652,13 @@ namespace
 		if (live.ready)
 			for (uintptr_t e : g_enemies)
 			{
-				Vec3 q;
-				const PosPath &c = g_pos_cands[g_enemy_path];
-				if (vt_is(e, g_vt_enemy) && read_path(e, c.path, c.off, q)) { live.xyz.push_back(q.x); live.xyz.push_back(q.y); live.xyz.push_back(q.z); }
+				if (!is_character(e)) continue;
+				// The chosen path; if it doesn't put this one on a floor, the first other path that does (6b: 8 of
+				// 96 were off a floor with the chosen path).
+				Vec3 q; bool ok = read_path(e, g_pos_cands[g_enemy_path].path, g_pos_cands[g_enemy_path].off, q);
+				if ((!ok || (minimap::loaded() && !on_floor(q))))
+					for (const PosPath &c : g_pos_cands) { Vec3 r; if (read_path(e, c.path, c.off, r) && on_floor(r)) { q = r; ok = true; break; } }
+				if (ok) { live.xyz.push_back(q.x); live.xyz.push_back(q.y); live.xyz.push_back(q.z); }
 			}
 		std::lock_guard l(g_live_lock); g_live = std::move(live);
 	}
@@ -664,12 +759,14 @@ namespace
 		if (g_list_found)
 		{
 			const std::vector<int> ids = read_effects();
+			// Logged when the effects the window shows change (6b: hidden effect 40 flipped every second).
+			std::vector<int> shown_ids; for (int id : ids) if (g_effects.count(id) && g_effects[id].shown) shown_ids.push_back(id);
 			static std::vector<int> last;
-			if (ids != last)
+			if (shown_ids != last)
 			{
 				std::string s; for (int id : ids) { s += " " + std::to_string(id); const Effect &e = g_effects[id]; if (!e.name.empty()) s += " (" + e.name + ")"; }
 				logf("Active effects (%zu):%s", ids.size(), s.c_str());
-				last = ids;
+				last = shown_ids;
 			}
 			std::set<std::string> names;
 			for (int id : ids) { const Effect &e = g_effects[id]; if (e.shown && !e.name.empty() && names.insert(e.name).second) v.effects.push_back({ e.name, e.what }); }
@@ -706,4 +803,10 @@ namespace character
 	void stop() { g_running = false; }
 	View view() { std::lock_guard l(g_lock); return g_view; }
 	Live live_characters() { std::lock_guard l(g_live_lock); return g_live; }
+
+	void look_for(const std::string &name, const Vec3 &spot)
+	{
+		std::lock_guard l(g_look_lock);
+		if (g_look_queue.size() < 8) g_look_queue.push_back({ name, spot });
+	}
 }

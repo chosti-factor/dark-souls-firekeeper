@@ -15,6 +15,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -34,6 +35,7 @@ namespace
 	reshade::api::effect_runtime *g_rt = nullptr; // for saving settings changed from the pin list
 	void save_settings(reshade::api::effect_runtime *rt);
 	bool g_started = false;
+	bool g_npc_seen_any = false; // see update_npc_presence
 	std::wstring g_base_path; // ...\FirekeeperCompass
 
 	// Settings (saved in ReShade.ini, section [FirekeeperCompass]).
@@ -362,7 +364,7 @@ namespace
 				if (!m.pinned && m.kind == "boss" && dist > g_boss_range) continue;
 				// NPC markers stand where an NPC can appear; many are for later in the story or for someone
 				// who has left. Shown only where a loaded character stands within 5 m (pins always show).
-				if (!m.pinned && (m.kind == "npc" || m.kind == "merchant"))
+				if (!m.pinned && g_npc_seen_any && (m.kind == "npc" || m.kind == "merchant"))
 				{
 					bool there = false;
 					for (size_t k = 0; k + 2 < live.xyz.size() && !there; k += 3)
@@ -486,6 +488,9 @@ namespace
 	// and logged once per state change, so the empty spots come from normal play (no names to note by hand).
 	constexpr float NPC_JUDGE_RANGE = 100.f;
 	std::vector<int8_t> g_npc_here; // per marker: -1 not judged, 0 empty, 1 someone there
+	// Spots are only called empty once the compass has seen someone at an NPC spot this session (6b: the
+	// character list missed Andre, so every spot read empty). Until then NPC markers all show, none dimmed.
+	std::set<std::string> g_npc_looked; // deep searches asked for (once per NPC a session)
 
 	void update_npc_presence()
 	{
@@ -506,6 +511,10 @@ namespace
 				nearest = std::min(nearest, ex * ex + ey * ey + ez * ez);
 			}
 			const int8_t here = nearest < 25.f ? 1 : 0;
+			if (here) g_npc_seen_any = true;
+			// Standing within 8 m of a spot where nobody was found: ask for a deep search (logged).
+			if (!here && dx * dx + dy * dy + dz * dz < 64.f && g_npc_looked.insert(m.name).second)
+				character::look_for(m.name, m.pos);
 			if (here != g_npc_here[i])
 			{
 				char msg[240];
@@ -1019,7 +1028,7 @@ namespace
 				dl->AddRectFilled({ x0 + 8.f * s, y - 3.f * s }, { x0 + 8.f * s + std::max(2.f, 2.f * s), y + row - 5.f * s }, c_line());
 			}
 			icon(dl, m, x0 + 24.f * s, y + fs * 0.55f, 5.f * s, m.pinned ? 1.f : 0.55f, m.pinned, false);
-			const bool absent = items[k] < int(g_npc_here.size()) && g_npc_here[items[k]] == 0;
+			const bool absent = g_npc_seen_any && items[k] < int(g_npc_here.size()) && g_npc_here[items[k]] == 0;
 			text(dl, fs, x0 + 40.f * s, y, m.pinned ? c_gold(1) : absent ? col(150, 145, 135, 0.7f) : c_text(), m.name.c_str());
 			{
 				const ImVec2 ts = text_size(fs, m.name.c_str());

@@ -3,6 +3,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include "probe.hpp" // Vec3
 
 namespace character
 {
@@ -22,6 +23,9 @@ namespace character
 	// showing NPC markers only where someone stands. ready = false until the layout was learnt.
 	struct Live { bool ready = false; std::vector<float> xyz; };
 	Live live_characters();
+	// Deep search for an NPC who stands at spot but wasn't found among the loaded characters (logged; the
+	// scan then also collects what it finds). Runs once on the character thread.
+	void look_for(const std::string &name, const Vec3 &spot);
 
 	// base = "...\FirekeeperCompass"; reads -effects.tsv and -equipment.tsv written by Firekeeper.
 	void start(const std::wstring &base);
