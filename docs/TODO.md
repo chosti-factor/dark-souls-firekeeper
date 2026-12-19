@@ -147,7 +147,7 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
    About 1-2 days of my work plus 2-3 test rounds. A drawn route to the objective needs pathfinding (on
    that grid, approximate: ladders, drops and elevators would fail; or on the game's navmesh, a new format)
    = 1-2 days more. Best in a fresh session (the Havok session's brief style). Earlier estimate "3-6 weeks"
-   (2026-12-18, CLAUDE.md) was before the collision shapes could be read.
+   (2026-12-18, FINDINGS "Compass design") was before the collision shapes could be read.
 7. Character panel: effect names only for effects with an icon; check 4d's list and equip load in game.
 8. Draft dark-souls-modding skill updates for the user (PlayerGameData layout, equip id overlap, effect
    list nodes, character position path, MenuMan+0x50, hkx format, map default place, hit filter 8).

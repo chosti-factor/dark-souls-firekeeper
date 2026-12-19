@@ -14,8 +14,10 @@ Open questions are in [RESEARCH.md](RESEARCH.md). Test steps and verdicts per bu
 
 Contents: [File formats](#file-formats) · [Game facts](#game-facts) · [Game memory](#game-memory-exe-of-2025-11-15)
 · [Compass markers](#compass-markers-where-each-kind-comes-from) · [Compass design](#compass-design-decisions-and-why)
-· [Character panel](#character-panel) · [Merging](#merging) · [Firekeeper tests](#firekeeper-tests-2026-12-16)
-· [Traps](#traps) · [Open questions](#open-questions)
+· [Character panel](#character-panel) · [Merging](#merging) · [Mods](#mods-whats-in-them)
+· [Graphics add-ons](#graphics-add-ons-dlss-5) · [Firekeeper decisions](#firekeeper-decisions-and-why)
+· [Firekeeper tests](#firekeeper-tests-2026-12-16) · [Build and release](#build-and-release) · [Traps](#traps)
+· Open questions: [RESEARCH.md](RESEARCH.md)
 
 ## File formats
 
@@ -27,27 +29,40 @@ Contents: [File formats](#file-formats) · [Game facts](#game-facts) · [Game me
 | Paramdex definitions | Field names and types per param | Imported locally into `data/`, never committed (licence unclear). They include FromSoftware's Japanese field labels, which settle what a field means, e.g. MoveParam `superDash` = ダッシュ移動, the sprint | Measured |
 | EMEVD (DS1, version 0xCC) | Event scripts | 32-bit (not 64). Instructions are 0x18 bytes; vanilla arguments are 4-aligned plus 4 trailing bytes, while DarkScript3 pads to 16. The game loads both. Events 0 and 50 start everything; InitializeEvent = 2000[00], with the event id at argument offset 4 | Measured, 20 files byte-identical after a round trip |
 | EMEDF (DarkScript3's instruction list) | Instruction names | JSON with `//` comments and trailing commas: strip them before parsing. Imported locally, never committed (DarkScript3: "All Rights Reserved") | Measured |
-| Talk ESD (`script/talk/*.talkesdbnd.dcx`) | Menus and dialogue state machines | "fsSL", 64-bit layout in DSR, header 0x6C, data offsets relative to 0x6C. The state-machine table sits at data + 72. A state is 0x48 bytes, a condition 0x38, a command 0x18, an argument 0x10. Expression bytecode: 0x00–0x7F = value − 64, 0x82 int32, 0x80 float, 0x84+n = call with n arguments, 0x8C–0x96 arithmetic and comparisons, 0x98 &&, 0x99 \|\|, 0xA5 UTF-16 string, 0xA1 end. Functions: 15 = event flag, 23 = chosen menu entry (13 kindle, 14 reverse hollowing), 35 = character type (0 human, 8 hollow), 21/22 = Yes/No result. Commands: c1.0 = FromSoftware's Japanese debug label, c1.11 = set flag, c1.17 = show a message, c1.47(10,1,1) = humanity −1 (assumed) | Measured (decoded with a throwaway script) |
+| Talk ESD (`script/talk/*.talkesdbnd.dcx`) | Menus and dialogue state machines | DCX + BND3 of `t<id>.esd`. "fsSL", 64-bit layout in DSR, header 0x6C, data offsets relative to 0x6C. The state-machine table sits at data + 72 (id, states offset, count). A state is 0x48 bytes (id, conditions offset/count, entry/exit/while command offset/count, all int64); a condition 0x38 (target state offset, pass commands, subconditions, expression offset/size); a command 0x18 (bank, id int32, arguments offset/count); an argument 0x10 (offset, size). Expression bytecode: 0x00–0x7F = value − 64, 0x82 int32, 0x80 float, 0x84+n = call with n arguments (function id pushed first), 0x8C–0x96 arithmetic and comparisons, 0x98 &&, 0x99 \|\|, 0xA5 UTF-16 string, 0xA1 end; 0xA6/0xB7 sit between operands (short-circuit markers, can be ignored when reading). Functions: 15(flag) = event flag status, 23() = chosen menu entry (13 kindle, 14 reverse hollowing in the bonfire menu), 35() = character type (0 human, 8 hollow), 21()/22() = Yes/No result. Commands: c1.0(string) = FromSoftware's Japanese debug label of the state, c1.11(flag, 1) = set flag, c1.17(…, text id, …) = show a message or box, c1.47(10,1,1) = humanity −1 (assumed, see RESEARCH) | Measured (decoded with a throwaway script, not in the repo) |
 | TAE (animation events, inside `.anibnd`) | Timings of events in each animation | 'TAE ', animation count at 0x54, id table at 0x58; each animation has events (start, end, data pointer), times in seconds (×30 = frames). Files re-saved by a tool differ in layout and padding everywhere: compare event content, not bytes | Measured |
 | MSB (`map/MapStudio/*.msb`) | Map layout | Sections MODEL, EVENT, POINT, PARTS. Parts: position at +0x14, rotation at +0x20, base data offset at +0x58, type data offset at +0x5C; entity id = first int of the base data. Part types: 0 map piece, 1 object, 2 enemy, 4 player, 5 collision, 8 navmesh, 9 dummy object, 10 dummy enemy, 11 connect collision. Enemy type data: [2] think, [3] NpcParam, [4] talk id (0 = can't talk), [6] character init, [7] collision index. Collision type data: byte 0 = hit filter (8 = normal ground); short 18 = place-name id (−1 = none). Connect collision: bytes 4–5 = the neighbouring map's area and block. Events: entity at base data + 8; type 4 = treasure (data[1] = part index, data[2..6] = item lots); type 8 = spawn point (data[0] = point index). Points: position at +0x10 | Measured |
 | FMG (text) | Names and messages | Group count at 0x0C, string offsets at 0x14, groups from 0x1C (index, first id, last id), UTF-16LE. `item.msgbnd`: 10 items, 11 weapons, 12 armour, 13 rings, 14 spells, 18/119 NPC names (boss bars), 19/120 place names (1000–1810). `menu.msgbnd`: 30/101 event text | Measured |
-| HKX collision (`map/mXX_XX_00_00/h*.hkxbhd` + `.hkxbdt`) | Ground and wall shapes | A split binder of DCX'd Havok 2015 files, one per MSB collision model. Each mesh is a vertex list plus triangles (index groups of 4). Vertices are relative to the model; the MSB part's position (and, on 3 parts, a y rotation) places them in the shared world space. Reader: `firekeeper/formats/hkx.py` | Measured |
+| HKX collision (`map/mXX_YY_00_00/hXX_YY_00_00.hkxbhd` + `.hkxbdt`) | Ground and wall shapes | A split binder (BHF3 header with BND3-style 24-byte entries; BDF3 data) of DCX'd Havok 2015 files, one per MSB collision model (`mXX_YY_00_00\h1000B1A10.hkx.dcx` = model h1000B1). Havok 2015 tagfile (TAG0, SDKV 20150100): sections start with a big-endian uint32 size (top 2 bits: leaf) and a tag; TYPE/TSTR hold names, TNAM the type list (varints), INDX/ITEM 12-byte little-endian items (type \| flags << 24, DATA offset, count). Meshes are hkpStorageExtendedMeshShape subparts: an hkVector4 vertex array followed by hkUint16 indices, 4 per triangle (a, b, c, 0). Vertices are relative to the model; the MSB part's position (and, on 3 parts, a y rotation) places them in the shared world space. Reader: `firekeeper/formats/hkx.py` | Measured |
 
 ## Game facts
 
 - **One world space:** all maps share one coordinate space; y is up. Seen for Firelink, Undead Burg and
   Parish; the collision work fits it everywhere.
 - **Bonfires** are object model o0200 (o0201 also at Firelink). The same bonfire often sits in two maps,
-  so they're deduplicated by position. m12_01 has a grid of unused o0200 copies. Of 62 o0200 objects, 46
-  are real bonfires.
-- **Bonfire names (Better Bonfire mod):** common.emevd event 9930 is started from event 0 once per
-  bonfire with (slot, 9930, text id, area, block, flag, spawn entity). The text id is in menu.msgbnd
-  (9930–9975 names, 9910–9921 area headings). The spawn entity is an MSB spawn event whose point gives the
-  position. All 46 land within 8 m of an o0200.
-- **Better Bonfire flags,** decoded from its 77 bonfire menu scripts: 9909 on = kindle while hollow (No
-  Human Check is Better Bonfire's own optional file that only flips this). 9908 on = Reverse Hollowing
-  without humanity. Its state 904 is vanilla's "offered humanity" state minus the humanity cost. The
-  cursed and already-human refusals stay. Measured; seen working in game.
+  so they're deduplicated by position. m12_01 has a grid of unused o0200_02xx copies (an unused arena),
+  skipped. Of 62 o0200 objects, 46 are real bonfires; the 16 without a name are dropped as decorations or
+  unused copies (whether some are unlit decorations wasn't checked).
+- **Bonfire names (Better Bonfire mod):** common.emevd event 9930 (the one with WarpPlayer 2003[14]) is
+  started from event 0 once per bonfire with (slot, 9930, text id, area, block, flag 1AB99xx, spawn
+  entity). The text id is in menu.msgbnd Event text (9930–9975 names, 9910–9921 area headings). The
+  spawn entity is an MSB event of type 8 ("復活イベントNN"; entity at base data + 8, base data offset at
+  entry + 0x2C) whose type data[0] is a point index; that POINT entry's position is at +0x10 (its index at
+  +8). All 46 land within 8 m of an o0200. The warp flags are 11AB99xx (Better Bonfire's menu scripts).
+  Labels: generic names get their area ("Blacksmith (Undead Burg / Parish)"); "Lordvessel" becomes
+  Firelink Shrine. Readers: `firekeeper/formats/fmg.py`, `msb.read_points` / `msb.read_events`. Measured;
+  names seen in game.
+- **Better Bonfire flags 9909 / 9908,** decoded from its bonfire menu scripts (`script/talk`, 77 bonfire
+  ESDs t1x0xxx, all identical in this logic), vanilla against Better Bonfire. Measured; both seen working
+  in game:
+
+  | Flag | Set by | Vanilla | With the flag on |
+  |---|---|---|---|
+  | 9909 | No Human Check's common.emevd (Better Bonfire's own: off) | Kindle while hollow is refused ("can't kindle while hollow", text 10010725), checked first | Kindle works while hollow. Still refused with no humanity and at the kindle maximum (those checks come before it). Still costs humanity (assumed: the kindle states are unchanged) |
+  | 9908 | Nothing shipped sets it (Better Bonfire's: off); a personal merge set it | Reverse Hollowing: cursed → refused; already human → refused; no humanity → refused; else a Yes/No box, then 1 humanity is spent | No humanity needed, no Yes/No box, none spent: Better Bonfire's added state 904 is vanilla's "offered humanity" state minus the stat change c1.47(10,1,1). The cursed and already-human refusals stay |
+
+  "Spends humanity" for c1.47(10,1,1) is read from FromSoftware's Japanese debug label in that state
+  ("人間性を捧げた", offered humanity) plus it being the only difference; not traced in game.
 - **Movement speed:** comes from the animations (root motion). MoveParam picks the walk, run, sprint and
   roll animations per equip-load tier: rows 0/1 light, 5/6 medium, 10 heavy, 15 overloaded. Fields:
   `walk*` walking, `dash*` running, `superDash` sprint, `escape*` roll, `stepMove` backstep (assumed).
@@ -63,6 +78,15 @@ Contents: [File formats](#file-formats) · [Game facts](#game-facts) · [Game me
 - **Humanity** count lives in the save file, not in params. Falls from a height are deaths, not damage
   (`fallDamageRate` only softens falls you survive). Death drops souls and humanity, not items.
 - **No pause offline:** "paused" means a game menu is open.
+- **Patched vs launch GameParam:** a 2018-05-24 (pre-patch) GameParam differs from the 2018-07-11
+  (patched) one only in 30 SpEffectParam rows: that's the game patch, not mods. Measured.
+- **The exe** is x64 and D3D11, with no DLSS of its own. Blighttown's swamp slows walking (game fact).
+- **More HP:** SpEffect `maxHpRate` 2 on an always-on effect doubles the player's max HP; PlayerGameData
+  showed max 1484 against base 742. Enemy HP is per NpcParam row. Seen in game.
+- **Move-speed edit:** in MoveParam, giving rows 5/6 (medium load) the light rows' walk/dash/superDash
+  animations (walk 300-303 → 200-203, dash 550-553 → 500-503, superDash 760 → 510) makes medium load
+  walk and run like light load. Rolls and backsteps are separate fields. Not yet seen in game (the test
+  character was at heavy load).
 
 ## Game memory (exe of 2025-11-15)
 
@@ -71,25 +95,33 @@ what this exe gave.
 
 | What | Where | Status |
 |---|---|---|
-| Static slots | WorldChrManImp exe+1C77E50, CameraMan exe+1C6E188, FieldArea exe+1C7A058 (filled once a character is loaded), MenuMan exe+1C88D98, GameMan exe+1C74E08, FadeMan exe+1C86518, FrpgMenuSys exe+1A32EC8 | Measured |
+| How they're found | RTTI class names (the exe has 3061 RTTI classes) → vtables through their CompleteObjectLocators → `.data` slots holding an object with that vtable | Measured |
+| Static slots | CameraMan exe+1C6E188 (filled at start), WorldChrManImp exe+1C77E50, FieldArea exe+1C7A058 (both filled once a character is loaded), MenuMan exe+1C88D98, GameMan exe+1C74E08, FadeMan exe+1C86518, FrpgMenuSys exe+1A32EC8 | Measured |
 | vtable RVAs | PlayerIns 0x13251F0, WorldChrManImp 0x1328210, CameraMan 0x12EDF98, FieldArea 0x13387C8, PlayerGameData 0x13DD620, SpecialEffect 0x133F238, EquipGameData 0x13DA138, GameDataMan 0x13DBF70 | Measured |
 | Player | WorldChrManImp + 0x68 → PlayerIns | Measured |
-| Player position | FieldArea + 0x110 (x, y, z float; copies at +0x170/+0x180). It tracked an elevator ride and ended 0.8 m from the Firelink bonfire in the MSB. Also at PlayerIns → +0x7B8 → +0x30 | Seen |
+| Player position | FieldArea + 0x110 (x, y, z float; copies at +0x170/+0x180). It tracked walking and an elevator ride (y 28.5 → −60.6) and ended 0.8 m from the Firelink bonfire o0200 in m10_02's MSB; the start point matched m10_01's parts. A later route (Firelink → elevator → Parish/Burg) ended 1 m from m10_01's o0200_0005 (87.9, 15.0, 107.5), the same spot as m15_00's o0200_0000. Also at PlayerIns → +0x7B8 → +0x30 (learnt at runtime, still matched after 3 moves in both sessions) | Seen |
 | Any character's position | Same path as the player: ChrIns → +0x7B8 → +0x30 (learnt on the player, re-checked after moving) | Measured |
-| Camera | Matrix at CameraMan + 0x30; forward = row 2; heading = atan2(m[8], m[10]) | Seen |
-| Game menu open | MenuMan + 0x50 ≠ 0 (8 = Start menu; 2 and 5 seen in other menus) | Seen |
-| Loading screens | Position unreadable for ~0.5 s, then 0,0,0, then a new PlayerIns. The player is ready before the loading screen ends, so the compass waits until you move or turn the camera | Seen |
-| Loaded characters | EnemyIns objects, two pointer steps from WorldChrManImp: 50–150 at a time | Measured |
-| PlayerGameData | PlayerIns + 0x578. Name at +0xA8 (UTF-16). HP +0x14 / max +0x18 / base max +0x1C. Stats from +0x40, one every 8 bytes: 18 11 23 18 13 10 11 10 for the test character (order assumed VIT ATN END STR DEX RES INT FTH). Equipment from +0x324: weapons L1 R1 L2 R2, 4 ammo slots, armour head/body/arms/legs at +0x344, +0x354 unknown (1400), rings +0x358/+0x35C, then quick items | Measured |
+| Camera | Matrix at CameraMan + 0x30; forward = row 2; heading = atan2(m[8], m[10]). 10 of 10 running samples agreed (build 1b). Only 2 rigid matrices live under CameraMan: +0x30 and DbgCamera + 0x10 (translation (0, 4, −8), likely a local orbit offset). 57 objects of 10 camera classes were on the heap; ChrCam + 0x140 also has the heading in row 2 (205 of 220 samples) but follows the character's facing, not the camera (see the dead end below) | Seen |
+| Game menu open | MenuMan + 0x50 ≠ 0 (0 in game, 8 = Start menu; 2 and 5 seen in other menus). Found by learning at runtime: on Start or Esc presses, 4-byte fields of MenuMan, GameMan, FadeMan and FrpgMenuSys (0x1000 bytes each) were compared with their in-game values (taken 3 s after each load); a field that moved within 0.7 s of a press on ≥ 2 openings, came back ≥ 2 times and rarely changed otherwise won. +0x50 moved on 5 of 5 presses, 23 changes in a 13-minute session. Which other menus (bonfire, shop, talk) set it: see RESEARCH. Fallback if it ever fails: RTTI menu classes (MenuMan, FrpgMenuDlgStartTab, …Inventory, NowLoading, FadeMan, InGameMenuStep…) | Seen |
+| Loading screens | Position unreadable for ~0.5 s, then 0,0,0, then a new PlayerIns. The player is ready before the loading screen ends (the compass showed early "during loading screens with the bonfire in the corner"), so after a load the compass waits until you move 0.5 m or turn the camera (or 60 s), from a reference taken 1 s after the new player object | Seen |
+| Loaded characters | EnemyIns objects, two pointer steps from WorldChrManImp (collected every 5 s): 52–153 at a time | Measured |
+| PlayerGameData | PlayerIns + 0x578. Name at +0xA8 (UTF-16; other strings: +0x12C a masked copy, +0x1C8 the Steam account name). HP +0x14 / max +0x18 / base max +0x1C. Stats from +0x40, one every 8 bytes: 18 11 23 18 13 10 11 10 for the test character (order assumed VIT ATN END STR DEX RES INT FTH). Equipment from +0x324: weapons L1 R1 L2 R2, 4 ammo slots, armour head/body/arms/legs at +0x344, +0x354 unknown (1400, hair?), rings +0x358/+0x35C, then quick items. Read on the test character: Knight Shield 1451000, Broadsword 202002, Sorcerer's Catalyst 1300000, Claymore 301000, ammo −1; Elite Knight Helm 350000, Armor of the Glorious 111000, Elite Knight Gauntlets 352000, Elite Knight Leggings 353001; rings 147 Blue Tearstone, 142 Evil Eye | Measured |
 | Equip load | No float equal to the summed weight was found in PlayerGameData or PlayerIns: the game probably computes it on the spot | Measured (negative) |
-| Active effects | A pool of nodes, 0x50 bytes apart: effect id at +0x30, next at +0x40, previous at +0x48. Reached through SpecialEffect, but the path to a node differs per load, so the compass keeps the node holding the always-on effect 125000 and walks from it. Right after a load that effect isn't there yet (found ~30 s later) | Measured |
-| Controller | The exe imports XINPUT1_3.dll by ordinal (#2 XInputGetState). Patching that import hides buttons from the game | Seen (Back, and the whole pad while the pin list is open) |
+| Active effects | SpecialEffect at PlayerIns + 0x278. A pool of nodes, 0x50 bytes apart: effect id at +0x30, next at +0x40, previous at +0x48. The path to a node differs per load (one session: SpecialEffect → +0x350 → +0x90 → +0x150; 125000 wasn't within 2 steps of SpecialEffect's first 0x100 bytes), so the compass keeps the node holding the always-on effect 125000 and walks +0x40/+0x48 from it, searching again every 5 s when lost. Right after a load that effect isn't there yet (found ~30 s later). Build 4c read +0x120 of a pool object instead and flickered between 7 effects and 0. Active in one test: 125000 (twice), 40, 16, 50, 6300 Super Armor, 6210 (armour stamina-recovery loss), none with an icon | Measured |
+| Controller | The exe imports XINPUT1_3.dll by ordinal (#2 XInputGetState, #3 XInputSetState) and DINPUT8's DirectInput8Create. Patching the #2 import hides buttons from the game | Seen (Back, and the whole pad while the pin list is open) |
 | RTTI classes that exist | ChrIns, EnemyIns, PlayerIns, PlayerGameData, EquipGameData, ChrAsm, SpecialEffect, GameDataMan, MenuMan, FrpgMenuDlgTE_MapName (area banner), FrpgMenuDlgIngameStatus, 10 camera classes | Measured |
 
-Dead end: picking "the biggest moving float triple" as the position chose a misaligned wrong source
-(BloodStainMan). Learning the camera from the running direction picked a camera that follows the
-character's facing (ChrCam + 0x140), so the compass turned with the left stick. Never learn the camera
-that way once it's known.
+Dead ends:
+- Picking "the biggest moving float triple" as the position chose a misaligned wrong source
+  (BloodStainMan + 0x330/0x340), so on an elevator the tester saw "x" change when it was y. It also fed
+  the camera's forward-axis learning, which stayed ambiguous (8 of 16) in build 1.
+- Learning the camera from the running direction moved from CameraMan + 0x30 to a heap FrpgPersCam
+  (−row 2, 1 of 1) and then ChrCam + 0x140 (7 of 10 "confirmed"). ChrCam + 0x140 follows the character's
+  facing, which agrees with the running direction by construction, so the compass turned with the left
+  stick (build 2a). Never learn the camera that way once it's known; build 2b fixed it to CameraMan + 0x30
+  and only logs the running agreement (10/10 and 8/10 after that).
+- The game's equip-load figure: no float equal to the summed weight with a 40–400 float beside it was
+  found (builds 4a–4c).
 
 ## Compass markers: where each kind comes from
 
@@ -100,12 +132,12 @@ each game folder has its own file; it's plain text and can be edited by hand.
 | Kind | Source | Count | Accuracy |
 |---|---|---|---|
 | Bonfire | Better Bonfire's warp events (see Game facts) | 46 | Seen |
-| Boss | Map scripts' DisplayBossHealthBar (2003[11]: state, entity, slot, NPC-name id) → that enemy part; same name within 50 m merged. Bosses without a bar (hydras) are missing | 28 | Measured |
-| Fog gate (shares the boss kind) | Events that play the walk-through-fog animation 7410 (2003[18]); their object entities come from the event or its InitializeEvent arguments; named after the nearest boss within 60 m, else the map | 46 | Measured |
-| NPC | Enemy parts with a talk id, named by NpcParam row names. The map places an NPC at every spot they can ever appear in the story, so the add-on shows one only where a loaded character stands within 5 m | 36 | Some still show where nobody is (seen, 4c) |
+| Boss | Map scripts' DisplayBossHealthBar (2003[11]: state, entity, slot short, NPC-name id short) → that enemy part; the NPC-name FMG (item.msgbnd) holds the bar names (2240 Capra Demon…); same name within 50 m merged (two Bell Gargoyles, Ornstein & Smough, Seath twice). Bosses without a bar (hydras) are missing | 28 | Measured |
+| Fog gate (shares the boss kind) | Events that play the walk-through-fog animation 7410 (ForceAnimation 2003[18]); their object entities (part type 1) come from literal arguments or the InitializeEvent 2000[00] parameters (e.g. 11010090 gets objects 1011700/1011701 and regions 1012600/1012601); named after the nearest boss within 60 m, else the map | 46 | Measured |
+| NPC | Enemy parts with a talk id (type data [4] > 0), named by NpcParam row names (DSMapStudio's, e.g. 251000 "Undead Merchant"); "Bonfire" (100000) skipped. The map places an NPC at every spot they can ever appear in the story (events enable and disable them), so the add-on shows one only within 5 m of a loaded EnemyIns | 36 | Some still show where nobody is (seen, 4c) |
 | Merchant / blacksmith | NPCs whose name matches a shop owner (owner inside the name, name inside the owner, or the owner's first word unless it's generic: Undead, Crestfallen, Giant, Knight, Lady). "Crestfallen Warrior" was a false match before that rule | 34 (20 names) | Measured |
-| Item | Treasure events (corpse or chest part) → item lots → names by category (0 weapon, 0x10000000 armour, 0x20000000 ring, 0x40000000 goods). Each lot's pickup flag (`getItemFlagId`) could hide collected items later | 420 | Measured |
-| Area entrance | Collision shapes: where two areas' floors meet within 1 m, or one area's walls stand on another's floor (ladder shafts, only if the floors never touch); same pair within ~15 m merged | 98 | Measured; not seen in game |
+| Item | Treasure events (type 4; type data [1] = corpse or chest part index, [2..6] = item lots) → ItemLotParam lotItemId/Category 01–08 → names by category (0 weapon, 0x10000000 armour, 0x20000000 ring, 0x40000000 goods) from item.msgbnd. Each lot's pickup flag (`getItemFlagId`) could hide collected items later | 420 | Measured |
+| Area entrance | Collision shapes: ground-filter floor triangles (\|ny\| ≥ 0.5) sampled every 1 m; two areas meet where samples lie within 1 m (same map or linked maps), or one area's walls stand on another's floor (ladder shafts, only for pairs whose floors never touch); contacts grouped within ~15 m, groups under 3 points dropped; marker on the entered area's side. Takes ~17 s | 98 | Measured; not seen in game |
 
 Area entrances, in more detail:
 - **Unnamed ground:** 62 % of the collision area has no place name. Each map's default is its map number
@@ -117,40 +149,99 @@ Area entrances, in more detail:
   maps only count between neighbours.
 - **Checks:** Burg/Parish lands 8 m from the earlier guess. Quelaag's Domain / Demon Ruins lands at
   (130, −243, 130), where the two areas really meet; the earlier guess was 35 m off.
-- **Uncertain:** several markers on long seams (Demon Ruins/Lost Izalith 5, Burg/Darkroot Basin 4, Great
-  Hollow/Ash Lake 4); Battle of Stoicism; Firelink/Valley of Drakes; Firelink/Firelink Altar.
-- **Missing by design:** transitions with no ground between the areas (elevators, the bats to Anor
-  Londo, paintings, warps).
-- **Dropped methods:** placing areas by the enemies standing on their collisions found 16 entrances at
-  40 m and 40 at 80 m, some false. It's kept as the fallback when collision files can't be read.
+- **Agree with known routes:** Burg/Parish, Parish/Sen's gate, Parish/Firelink elevator, Firelink/
+  Catacombs, Catacombs/Tomb, Burg/Depths, Depths/Blighttown, Blighttown/Quelaag's, Blighttown/Valley,
+  Blighttown/Great Hollow, Great Hollow/Ash Lake, Quelaag's/Demon Ruins, Darkroot Basin/Valley ladder,
+  the Oolacile chain (Sanctuary Garden → Sanctuary → Royal Wood → Township → Chasm), Anor Londo/Duke's
+  Archives, Archives/Crystal Cave, Firelink Altar/Kiln. Measured.
+- **Uncertain:** several markers for one pair on long seams or duplicated geometry (Demon Ruins/Lost
+  Izalith 5, Burg/Darkroot Basin 4 up Havel's tower, Great Hollow/Ash Lake 4 in the trunk, Darkroot
+  Garden/Basin 3, Burg/Firelink 2 along the aqueduct); Battle of Stoicism + Gazebo / Township (arena
+  geometry); Firelink/Valley of Drakes (a wall contact near the New Londo stairs); Firelink/Firelink Altar.
+- **Missing by design:** transitions with no ground between the areas (elevators such as the one to New
+  Londo, the bats to Anor Londo, paintings, warps).
+- **Dropped methods:** collision parts carry the place-name id but their shapes are in the Havok files,
+  so build 3 first placed areas by the enemies and spawns standing on their collisions (enemy type data
+  [7]); each entrance was the closest spot to a neighbouring area. Of 30 areas with collisions, 26 were
+  located that way (none for Anor Londo, The Great Hollow, Battle of Stoicism + Gazebo). Neighbour pairs:
+  5 within 40 m (16 entrances), 24 within 80 m, 64 within 150 m (many false). Widened to 80 m with parts
+  of types 1/2/4/9/10, and the Kiln (1800) and Firelink Altar (1801) only with each other (they made
+  false neighbours): 40 entrances, 650 markers in all. The old guesses were up to 35 m off. Kept as
+  `approximate_entrances()`, the fallback when collision files can't be read.
+- **Options weighed** when asked "could there be more than the 16 you found?": A widen to 80 m (~1 h,
+  approximate), B read the Havok shapes (near exact, 1–2 days, best in a fresh session), C learn the
+  area-name changes in game (exact, visited places only). Chosen: "A now, B fresh session"; both done.
+- **Place-id sign:** negative place ids are treated like positive (meaning unknown, see RESEARCH).
 - **Not in the files:** sub-areas such as "upper Blighttown" (there's only one "Blighttown"). They'd have
   to be hand-made markers.
 
 Other files Firekeeper writes for the add-on:
-- `-areas.tsv`: 4 m columns of each area's floor height range, for the Area line.
-- `-effects.tsv`: every SpEffectParam row, with its icon and name.
-- `-equipment.tsv`: weapon, armour and ring weights.
+- `-areas.tsv`: 4 m columns of each area's floor height range (unnamed ground = the map default), for the
+  Area line: 69225 columns in the file, 48676 (x, z) cells and 32 areas once loaded in the add-on.
+- `-effects.tsv`: every SpEffectParam row (851), with its icon and name; 94 have an icon (iconId ≥ 0:
+  rings, spells, items), and only those are shown.
+- `-equipment.tsv`: weapon, armour and ring weights (1610), keyed by kind and id.
+
+The add-on itself writes `FirekeeperCompass-pins.txt` (kind, map, name per pin) and keeps its settings in
+ReShade.ini under `[FirekeeperCompass]` (MarkerRange, BossRange, ItemRange, MaxMarkersTotal, MaxPerKind,
+kind switches, "Hide while a game menu is open", "Show character panel"; the old Range and MaxMarkers keys
+are ignored). Pins are matched by kind, so a pin saved as "npc" for someone who's now a merchant no
+longer matches. Pins survive a restart (seen in the log).
+
+Other games: the marker builder and the add-on's memory reading are DSR-only. Another game needs its own
+addresses (a few days, a guess) and format readers.
 
 ## Compass design: decisions and why
 
 - **Goal (player):** "i'm just tired of getting lost while trying to get to an objective/follow a
   walkthrough". A compass bar like Skyrim's Compass Navigation Overhaul: the look only, no code.
+- **Effort estimates given first (2026-12-18)**, all needing an overlay DLL since the HUD can't be
+  extended by data files: on-screen markers / compass 1–2 weeks; minimap 3–6 weeks (DS is very
+  vertical: Blighttown, the Depths, Anor Londo stack floors, so a full map on a key would beat a corner
+  minimap; re-estimated at 1–2 days plus test rounds once the collision shapes could be read, see TODO);
+  a tracker for the game's NPC quests 2–3 weeks (mapping flags to steps); a journal item without an
+  overlay 1–2 weeks (clunky); new quests with NPCs and dialogue: months, not realistic. The overlay is
+  the shared base. Chosen: the compass; the minimap was dropped then ("forget about 2"); a quest list was
+  asked for later as walkthrough "Quest Objectives", not the game's NPC-quest tracker.
 - **ReShade add-on:** the game's HUD can't be extended with data files. ReShade 6.9.0's add-on build was
-  already installed, and drawing uses ImGui. Our own Present hook was ruled out: it's riskier next to
-  ReShade and the DLSS 5 feeder.
+  already installed (it loads add-ons), and drawing uses ImGui. The code lives inside the Firekeeper repo
+  (`compass/`, xmake, C++23, ReShade headers vendored in `compass/third_party`).
+- **Controller route,** from ReShade 6.9.0's source: its overlay's "Gamepad navigation" (LB+RB+Start)
+  only blocks mouse and keyboard from the game, not XInput (it reads XInput, doesn't hook it). Chosen:
+  our own controller shortcut and pin list, hiding XInput from the game while it's open (~1 day). The
+  route without ReShade (our own DLL/loader, Present hook and ImGui) was +3–5 days and riskier next to
+  ReShade and the DLSS 5 feeder hooking the same swapchain.
+- **Marker data** comes from the map files (MSB) and text (FMG) through Firekeeper (Python), written to a
+  marker file the add-on loads; nothing is hard-coded in the add-on.
+- **Test plan per build:** 1 find position/camera/area + an empty bar; 2 bonfire markers with name,
+  distance and up/down; 3 more kinds, pinning, objectives list, settings. Mark keys (F8 / L3+R3 / a button
+  in ReShade's Add-ons tab) were never pressed by the tester, so tests now learn from normal play and log
+  a status line every 10 s.
 - **Range:** markers within 100 m (3D straight-line distance; the game is very vertical), bosses and fog
   gates within 50 m, items within 40 m (player's picks; items and the totals are my picks). At most 6
   unpinned icons, 2 per kind. Pinned objectives always show.
 - **Look:** a flame for bonfires, a red horned skull for bosses, a misty doorway for fog gates, a blue
   figure for NPCs, a coin for merchants, a glowing dot for items, a green doorway for entrances.
-  - Seen and liked: icons grow (0.7×–2×) and brighten (35–100 %) as you approach.
+  - Seen and liked: icons grow (0.7×–2×) and brighten (35–100 %) as you approach (range edge → 10 m);
+    nearer ones are drawn on top. Picked over "offset by height", "push apart" and "nearest only" to
+    stop icons overlapping when one is far above or below.
   - Seen, too crowded: 400 m (build 1b) and 5 per kind (build 3).
+  - Pinned markers: gold with a ring, always bright, clamped to the bar's end with a pointer when behind
+    you. An up/down arrow shows when |dy| > 3 m; the focused marker shows name, distance and above/below.
+    Bar 36 px tall, icons 9 px base with a dark outline. Test info under the bar is off by default.
 - **Hiding:** the compass hides at the title screen, in menus (MenuMan + 0x50) and during loads. Seen,
   including the late-loading-screen fix.
 - **Pin list:** Back on the controller (hidden from the game) or F7. D-pad left/right switch pages (LB/RB
   dropped: player). A pins and unpins; Y (H on the keyboard) shows or hides the page's kind. Holding the
-  D-pad scrolls. "Quest Objectives" is the first page, still empty. Buttons held when the list closes stay
-  hidden from the game until released, so B no longer rolls.
+  D-pad scrolls; entries are sorted nearest first. "Quest Objectives" is the first page, still empty.
+  The whole pad is hidden from the game while the list is open, and buttons held when it closes stay
+  hidden until released: before that, the B that closed the list also rolled (build 2a).
+- **Objectives list:** top right (player's pick), name, distance, up/down.
+- **Install:** copy `FirekeeperCompass.addon64` into the game folder, outside Vortex (like the DLSS
+  add-ons); re-add it after a Steam verify. Build: `cd compass; xmake config -y -p windows -a x64 -m
+  release; xmake build -y`. Log: `<game>\FirekeeperCompass.log` (previous run `.prev.log`).
+- **ReShade headers:** tag v6.9.0, RESHADE_API_VERSION 21; its `deps/imgui` submodule is ocornut/imgui
+  at 144727fa (IMGUI_VERSION 1.93.1).
 - **Quest Objectives (planned):** route steps in our own words, ticked from event flags. Generic
   walkthrough wording is fine; terms an author coined are reworded.
 
@@ -162,39 +253,183 @@ shows only while the pin list is open, to its left (player).
 | Line | How | Status |
 |---|---|---|
 | Name | PlayerGameData + 0xA8 | Measured |
-| Area | Nearest floor in the area map, at the player's height. Offline spot checks: right | Measured |
-| Equip load | Sum of the equipped weights / (40 + Endurance) × rings, marked `*` | Measured (build 4d); the test character is at ~71 %, heavy |
+| Area | Nearest floor in the area map, at the player's height. Offline spot checks: right (a Firelink-area bonfire point → Undead Parish, the Bell Gargoyle roof → Undead Parish, Ornstein & Smough → Anor Londo) | Measured |
+| Equip load | Sum of the equipped weights / (40 + Endurance at PlayerGameData + 0x50) × rings, marked `*`. Armour ids not in the table fall back to id − id % 100 (upgrades). Build 4a found no armour (upgraded ids); build 4c's sum (35.9) missed both weapons (id clash with armour), fixed in 4d by keying on kind + id (44.9) | Measured (build 4d); the test character is at ~71 %, heavy |
 | Effects | Effect-node walk (see Game memory); only effects with an icon are shown | Measured (build 4d) |
 | Position | Dropped (player: only useful to the code) | — |
 
 ## Merging
 
 - **Params:** a three-way merge against vanilla, field by field; the later mod in the list wins. A row
-  added by several mods is merged field by field against the first one that added it.
-- **Events:** per event. Events several mods edit (and events 0/50) are merged line by line; two inserts
-  at the same spot are both kept. Identical events must compare equal, or they show up as conflicts.
+  added by several mods is merged field by field against the first one that added it (Easy Mode and a
+  personal merge both add 125000: that was a false whole-row conflict before).
+- **Events:** per event. Events several mods edit (and events 0/50) are merged line by line (difflib
+  hunks); two inserts at the same spot are both kept. Events need `__eq__`: identical events showed up as
+  conflicts before it was added.
 - **A mod's optional file** that flips one setting (No Human Check on Better Bonfire's page) is a variant
-  of the main file, not a conflict.
+  of the main file, not a conflict. Earlier wordings ("conflict", then "two versions of the same mod")
+  were wrong and objected to; the merge screen now says "one is probably a variant of the other's file
+  (for example a mod's optional file that flips a setting)".
+- **Start-up lines:** a merge can leave an event that nothing starts (Better Bonfire's event 0 drops
+  Easy Mode's 51321000); Firekeeper warns and offers a one-click fix.
+
+## Mods: what's in them
+
+Measured from the files unless marked.
+
+- **Better Bonfire Menu** (Nexus 313): `script/talk` for all areas (the bonfire menus), 16 MSBs in
+  `map/MapStudio`, 4 map emevd (m10_02, m14_00, m15_01, m18_00), `msg/*/menu.msgbnd`, and a common.emevd
+  with events 9900–9999. Its event 0 drops Easy Mode's 51321000 line and two "Initialize Event 260" lines.
+- **No Human Check** is not a standalone mod: it's "Optional File 01" on Better Bonfire's own Nexus page
+  (both carry Nexus id 313) and ships only common.emevd, a full copy of Better Bonfire's with one line
+  changed (flag 9909 on). The features live in Better Bonfire's menu scripts, which read 9909 and 9908.
+- **Easy Mode** (95): SpEffect 125000 with damage cut 0.05 (take 5 %), an AI tweak (AIStandardInfoBank
+  8090) and event 51321000 started from event 0 (which applies 125000). Its shipped `.bak` files are
+  vanilla (GameParam 2018-07-11 patched, common.emevd 2020-12-10). A personal merge re-adds the effect
+  with an event 3333 = SetSpEffect(10000, 125000) started from event 0: same effect as 51321000.
+- **SpEffect 125000 fields** confirmed with Paramdex: physics/magic/fire/thunder AttackRate (damage
+  dealt), `maxHpRate`, `fallDamageRate`, `soulRate` (souls from kills).
+- **BKH_100_Drop_Rate** also ships Easy Mode's GameParam changes and its 51321000 event; its real drop
+  changes are in 16 map .emevd files plus DrawParams.
+- **Fist Power Max AR 340** and **Covenant Items Offline** each ship a whole GameParam, so they only work
+  if they win in Vortex. Firekeeper merged both with BKH and a personal merge (Easy Mode + All Weapons
+  Buffable + own edits): 0 conflicts.
+- **Kalameet Hitbox Fix v2** ships `chr/c4510.anibnd.dcx` (identical md5 in a personal merge).
+- **Display Soul Values** ships only `msg/*/item.msgbnd` (13 languages) plus a readme/URL.
+- **DSR 4K Ultimate Edition** (Nexus 543): Part 1 (91 files), Part 2 (1423), Patch 1 (704). All three
+  archives have a top folder ("DSR 4KUE Part 1/", "DSR 4KUE Part 2/", "Patch 1/"), so Vortex deploys them
+  inactive into subfolders until flattened (see Traps). Part 2 and Patch 1 share 684 files: Patch 1 must
+  win. Patch 1's `item.msgbnd` is byte-identical to Display Soul Values' in all 13 languages, so DSV is
+  redundant with it. Patch 1 ships a newer `sfx/FRPG_SfxBnd_CommonEffects.ffxbnd.dcx`; with it live, no
+  endless loading screens were seen in game. Patch 1 also ships `map/m14_0003.tpfbdt` at the map ROOT
+  (the game reads `map/m14/`) without a `.tpfbhd`; Part 1's m14 pair is the one used. Left alone: Patch's
+  bdt differs in size (526.8 vs 533.7 MB), so pairing it with Part 1's `.tpfbhd` would likely break the
+  textures (assumed, not tested). Part 2's `chr/c0000.anibnd.dcx` (player animations) is byte-identical to
+  the one in a personal merge (md5 691492b7…), see below. Part 2's archive also carries junk ("- Copy",
+  .bak, .tpupbak, .old files). Seen in game: "looks ok, not much different".
+- **DS-R MTD Update** (Nexus 90) and 4K UE Part 2 both ship `mtd/Mtd.mtdbnd` + `MtdPatch.mtdbnd`: a real
+  conflict, compared below. MTD Update's `MtdPatch.mtdbnd.dcx` and "Mtd.mtdbnd - Copy.dcx" lack the zlib
+  end checksum (the data decodes fully, 31304 bytes).
+
+### Player animations (`chr/c0000.anibnd.dcx`) compared with Steam's original
+
+The modded file (2021-08-13, md5 691492b7…, = 4K UE Part 2's) against Steam's original (md5 64fefa58…).
+It was re-saved by a TAE tool, so layout and parameter padding differ everywhere; the content differs in
+116 animations of 16 TAEs. Measured; what the animations are is assumed:
+- **Rolls,** in every stance TAE (a00, a02, a03, a10, a12–a16): x_550–553 = a copy of x_500–503 and
+  x_560–563 = a copy of x_550–553, i.e. the mid roll uses the fast roll and the fat roll the mid roll
+  (fast/mid/fat read from the copy pattern and Nexus pages, e.g. DSR mods 193/938).
+- **a00 6800–6830** (15 long animations, likely gestures): cancel windows (JumpTable events) start at
+  frame 0–1 instead of ~165 = a gesture cancel (fits Gesture Cancel Remastered; a guess).
+- **a00 680–733** (backstep/evade range, assumed): timings and events reworked (fits a Better
+  Backsteps-style edit, but differs from Better Backsteps' No-GCR files; those weren't at hand to compare).
+- **x_5100** in a20, a27, a28, a42, a48, a71, a91: one event (type 1, behaviour 450) ends 1 frame later.
+- **a16_1500** = a copy of a00_1500.
+TAE event type names (JumpTable ids, types 24/300/…) are unnamed, so "gestures"/"backsteps" stay
+assumptions. The comparison scripts were throwaway (not in the repo).
+
+### Materials (`mtd/Mtd.mtdbnd`): MTD Update vs 4K UE Part 2
+
+Against MTD Update's `.bak` (assumed vanilla), 580 entries: MTD Update changes 386, 4K UE changes 208,
+184 both, 24 only 4K UE. Read as byte words near the parameter names (meanings assumed from the names):
+MTD Update mainly sets g_ShadowPowMul (0.8 → 1.0 on 220 materials, → 0.5 on 36), ~10 values per changed
+material; 4K UE changes ~36 values per material (diffuse/specular colour and power, specular power, blend
+mode, env slot, scroll) and never ShadowPowMul; neither swaps shaders. Of the 184 both change: 4
+identical, 158 merge cleanly (different values), 25 clash on 119 values, 1 has a different layout. A
+word-level three-way merge (4K UE as base + MTD Update's non-clashing changes) is feasible as a one-off
+script; Firekeeper has no MTD support yet.
+
+## Graphics add-ons (DLSS 5)
+
+- DSR has no DLSS of its own, so the route is DLSS5-Feeder plus Krish's RenoDX DLSS 5 add-on.
+  ShortFuse's renodx-dlss only hooks a game's own DLSS: wrong for DSR.
+- The installer (RHI) adds to the game folder, outside Vortex: dxgi.dll (ReShade add-on build),
+  dlss5-feed.addon64 + .cfg, renodx-dlss5.addon64, renodx-dlss5sliders.addon64, nvngx_dlss.dll,
+  nvngx_dlssnr.dll, 0-byte `*.original` placeholders, `reshade-shaders\Shaders\DLSS5Feeder\`, a
+  ReShade.ini backup. Logs: ReShade.log, dlss5-feed.log, RenoDX-DLSS5-crash.log (a normal session log,
+  not a crash). Re-add them after a Steam verify.
+- Its ReShade.ini ships with `DisabledAddons=Generic Depth,Effect Runtime Sync`, so ReShade's Generic
+  Depth options don't show and the feeder's depth probe stays flat (min = max = 0): DLSS gets no depth
+  until Generic Depth is ticked in the Add-ons tab, the game restarted and a buffer picked. Measured.
+
+## Firekeeper: decisions and why
+
+- **Name and scope** (owner's picks): Firekeeper ("Bonfire Utility or something better, you can
+  decide"). Param editing, param merging and event (EMEVD) merging ("some mods edit that"). No map
+  editor; event editing stays view-only (DarkScript3 for hand edits).
+- **Other games:** "just plan for it", little effort: game profiles in `firekeeper/games.py` (DS2S, DS3,
+  ER stubs with notes on what each needs: DS3/ER use BND4, an AES-encrypted regulation.bin, KRAK/ZSTD
+  DCX and 64-bit PARAM/EMEVD; DS2 an encrypted BND4).
+- **Local first, with a UI** (owner): stdlib Python backend, HTML UI.
+- **Window:** a PyInstaller .exe with a pywebview (WebView2) window, better for big tables and diffs
+  than Tkinter (which the owner's Chosti Disk Cleanup uses); Edge app mode stays only as a fallback in
+  `desktop.py` when pywebview is missing.
+- **Install like Chosti Disk Cleanup** (owner asked for uninstall from Windows' Installed apps): per-user
+  install, Start menu shortcut, HKCU Uninstall entry; uninstall asks separately before deleting the data
+  folder (default keep: it holds the backups).
+- **Third-party data** (Paramdex, DarkScript3's EMEDF) is imported once into `data/` (git-ignored),
+  never committed or bundled: DarkScript3's LICENSES.txt says "All Rights Reserved"; Paramdex's licence
+  is unverified. No code copied from other projects.
+- **Licence:** none for now ("MIT maybe later"). Public repo; releases carry the app and the installer.
+- **Ideas not built:** see RESEARCH (ESD viewer, MTD view/merge, save editor, item names in rows).
 
 ## Firekeeper tests (2026-12-16)
 
+All run on real game and mod files.
+
 | What | Result |
 |---|---|
-| BND3 round trip | Byte-identical; DCX recompresses fine |
+| BND3 round trip | Byte-identical for every file tried; DCX recompresses fine |
 | Param rebuild | Same content for every param; untouched params written as they were |
 | Paramdex definitions vs row sizes | All match (LevelSyncParam needs the 220-byte hint) |
-| Field decode → encode | Identical |
-| EMEVD round trip | 20 files byte-identical; DarkScript3-written files: same content, different end padding |
-| Re-merging three mods | Reproduces a hand-made merge exactly |
-| UI, window, exe and installer | Work |
+| Field decode → encode | Identical (200 SpEffect rows by hand; 300 rows × 3 params in tests) |
+| EMEVD round trip | 20 files byte-identical; 14 DarkScript3-written files: same content, different end padding |
+| Re-merging Easy Mode + All Weapons Buffable + a personal merge | Reproduces the hand-made merge exactly |
+| Merging a personal merge + BKH + Covenant Items + Fist Power | 0 conflicts |
+| Event rebuild from Easy Mode + Better Bonfire + No Human Check (scratch output) | Warns that 51321000 never starts, with a one-click fix. Against the hand-made merge: 51321000 instead of 3333 (same effect) and flag 9908 off (set by hand there; tick that merge last to keep it) |
+| UI in a browser | Editor, event viewer, merge (params and events), settings work |
+| pywebview window from source, Firekeeper.exe, Firekeeper-Setup.exe | Window opens; the exe's status API answers; the setup updated an install and its Uninstall entry is right |
+| GitHub Actions | Passes (the tests skip there: no game files) |
+
+`python -m unittest -v`: 12 tests; they use real files found via the settings or autodetection and skip
+when those are absent.
+
+## Build and release
+
+- `.github/workflows/build.yml` (windows-latest; Python 3.15, pywebview 6.2.1, PyInstaller 6.22.3
+  pinned): a push to main refreshes the rolling `test-build` pre-release; a `v*` tag makes a versioned
+  release (the tag must equal `__version__`), notes from CHANGELOG.md via `packaging/release_notes.py`.
+  Pushes of `**.md` only don't build. Since 18271a5 it also builds `FirekeeperCompass.addon64` with
+  xmake and attaches it to test-build and v* releases.
+- Releases carry Firekeeper.exe + Firekeeper-Setup.exe (v0.1.0's were uploaded by hand).
+- `python packaging/build.py` → `dist/Firekeeper.exe` (~14 MB) + `dist/Firekeeper-Setup.exe` (carries
+  the app, ~23 MB). The icon is drawn by `packaging/make_icon.py` (generated files git-ignored).
+- Each significant milestone raises the minor version. CHANGELOG has "0.2.0 (in progress)" for the
+  compass, not tagged.
 
 ## Traps
 
 - **windows.h macros:** windows.h defines `far` and `near` as macros, so don't use them as variable names
   (hit twice: C2513).
-- **ReShade overlay:** the `reshade_overlay` event fires every frame once an add-on registers it.
+- **ReShade overlay:** the `reshade_overlay` event fires every frame once an add-on registers it; the
+  "OSD" overlay title only shows with ReShade's FPS/clock window.
+- **Testing the compass:** play offline (advised).
 - **ReShade gamepad navigation:** it blocks mouse and keyboard from the game, but not XInput.
 - **Vortex top folders:** mod archives with a top folder make Vortex deploy into a game subfolder, where
   the files are silently inactive. Move the files up one level and deploy again.
+  After every install, check the game folder for mod-named subfolders with links (old links dangle until
+  the next Deploy).
 - **Steam "Verify integrity":** it silently replaces every non-original file in the game folder. Never run
-  it with Vortex links deployed.
+  it with Vortex links deployed (Steam could write through them into the mods). Before one, list EVERY
+  non-original file (compare dates with the Steam install date), not just `*.bak`/`.vortex_backup`/
+  ReShade: a check that only looked at those missed a manual texture/model mod, which was lost.
+- **Vortex "External Changes"** box: after a Steam verify choose Revert (keeps the mod's files; "Use
+  newer file" / "Save" would copy vanilla into the mod). After editing a staged file through its link,
+  any choice keeps the edit (same file).
+- **Vortex keeps overwritten originals** as `<file>.vortex_backup`; Purge puts them back.
+- **DarkScript3 recompiles** change events without changing their logic (seen on events 350/745/8090/
+  8200/8300): compare logic, not bytes.
+- **GitHub workflow:** a force-push with no file changes doesn't start the workflow (paths filter): run
+  `gh workflow run build.yml --ref main` to refresh test-build.
+- **Sandboxed sessions:** `git clone` of github.com fails from the desktop app's sandbox; `curl` from
+  codeload.github.com works (unsandboxed).

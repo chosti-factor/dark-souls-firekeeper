@@ -3,6 +3,21 @@
 Questions not settled yet, with what is known and what would settle each. Settled findings are in
 [FINDINGS.md](FINDINGS.md) (same topics); a question moves there once it is answered.
 
+## Game facts
+- **c1.47(10,1,1) = humanity −1** (assumed from the state's Japanese debug label "人間性を捧げた" and it
+  being the only difference in Better Bonfire's free Reverse Hollowing state). Would settle it: in game,
+  hollow with 0 humanity, Reverse Hollowing with flag 9908 on, and the same with it off and 1 humanity.
+- **Kindle while hollow (9909) still costs humanity** (assumed: the kindle states are unchanged).
+- **Medium-load move-speed edit** (MoveParam rows 5/6): not seen in game; needs a character at 25–50 % load.
+- **Unlit o0200 decorations:** some unnamed o0200 objects may be decorations; not checked.
+
+## Game memory
+- **Which menus set MenuMan + 0x50:** the Start menu sets 8 (seen); bonfire, shop and talk menus are
+  logged but not known.
+- **The game's own loading flag:** build 2d logs "Loading-flag candidates" (fields of MenuMan, GameMan,
+  FadeMan, FrpgMenuSys that changed at the load start and changed back before the player moved). Not
+  read yet; the compass waits for movement instead.
+
 ## Compass markers
 - **NPC icons where nobody stands** (seen in game, 4c). Known: the map places an NPC at every spot they
   can appear in the story; icons only show within 5 m of a loaded character. Assumed: disabled NPCs stay
@@ -10,9 +25,12 @@ Questions not settled yet, with what is known and what would settle each. Settle
   EnemyIns or the scripts' enable/disable events.
 - **Unnamed ground = the map's default area** (assumed from the files). Would settle it: the area banner
   or the Area line in game at such a spot.
+- **Negative place-name ids** on collisions: treated like positive; maybe "same area, no banner" (a guess).
 - **Area entrances** (measured, none seen in game). The uncertain pairs are listed in FINDINGS.
-- **Hiding collected items and killed bosses.** Known: each item lot has a pickup flag. Needs event
-  flags read from memory.
+- **Hiding collected items and killed bosses.** Known: each item lot has a pickup flag (e.g. 51010000).
+  Needs event flags read from memory.
+- **Minimap code reuse:** the player OK'd taking code from the linked Skyrim minimap mods, but their
+  licences (needed for this public repo) weren't checked yet.
 
 ## Character panel
 - **The game's own equip-load figure**: not found in PlayerGameData or PlayerIns; our formula is shown
@@ -23,3 +41,31 @@ Questions not settled yet, with what is known and what would settle each. Settle
 - Toward the pinned objective, drawn from the collision floors. Estimate: 1-2 days of work plus 2-3 test
   rounds; a drawn route needs pathfinding, 1-2 days more (see TODO). Open: how to draw stacked floors
   readably, and whether the game's navmesh is worth decoding for the route.
+
+## Mods
+- **MTD merge** (MTD Update vs 4K UE Part 2): a word-level three-way merge is feasible (see FINDINGS);
+  not decided: the player wanted to see the game first.
+- **4K UE Patch 1's stray `map/m14_0003.tpfbdt`:** assumed unusable with Part 1's `.tpfbhd` (sizes
+  differ); not tested.
+- **TAE event types** (JumpTable ids, types 24/300/…) are unnamed, so the gesture/backstep reading of the
+  player animation changes is a guess.
+
+## Graphics (DLSS 5)
+- **Sluggish feel with DLSS 5:** the player found the character "much more sluggish" with 4K UE + DLSS 5.
+  4K UE ships no player file that wins (its c0000 is identical to the one already used), so the
+  animations didn't change. dlss5-feed.log: 60 fps held, but the feed used 13.3 ms of the 16.7 ms frame
+  (80 %), worst frames 33 ms, one 280 ms stall: suspected input latency, not confirmed. With the feed off
+  it felt less sluggish (seen). Next: try once more with a depth buffer picked; if the lag stays, DLSS 5
+  goes off ("in this title, the added lag doesn't justify the graphical gains").
+- **Depth buffer:** Generic Depth was enabled but no buffer chosen yet; depth stays flat. Pick the one
+  with the largest draw count at 3840×2160.
+
+## Firekeeper
+- **Untested:** uninstall from Installed apps; the first run on a clean PC (no `data/`, reference-data
+  import from the exe). Not looked at visually: the wrapped path in the "Write merged file" box, the
+  "variant" note in the merge screen, the pywebview window's content (checked via the status API only).
+- **Ideas:** a read-only ESD (menu script) viewer, like the event viewer; MTD (material) view and merge;
+  item/weapon/armour names in ItemLot and Shop rows from the msg FMGs (README roadmap); a save editor for
+  souls and humanity (DRAKS0005.sl2: BND4, AES-CBC slots + MD5 checksums; needs AES without the stdlib).
+- **Other games:** DS3/ER need BND4, an AES regulation.bin, KRAK/ZSTD DCX, 64-bit PARAM/EMEVD; DS2 an
+  encrypted BND4.
