@@ -289,6 +289,15 @@ namespace
 
 	// ---------- compass ----------
 
+	// The name on the compass without a closing "(...)": "Blacksmith (Undead Burg / Parish)" -> "Blacksmith"
+	// (user after 6c; the Atlas and Objectives keep the full name).
+	std::string compass_name(const std::string &n)
+	{
+		if (n.empty() || n.back() != ')') return n;
+		const size_t open = n.rfind(" (");
+		return open == std::string::npos || open == 0 ? n : n.substr(0, open);
+	}
+
 	struct Shown { int i; float r, dist, dy; bool in_view; };
 
 	void draw_compass(const ProbeView &v)
@@ -422,9 +431,9 @@ namespace
 				const Shown &m = shown[focus];
 				char line[200];
 				if (std::fabs(m.dy) > 3.f)
-					std::snprintf(line, sizeof(line), "%s   %.0f m   %.0f m %s", g_markers[m.i].name.c_str(), m.dist, std::fabs(m.dy), m.dy > 0 ? "above" : "below");
+					std::snprintf(line, sizeof(line), "%s   %.0f m   %.0f m %s", compass_name(g_markers[m.i].name).c_str(), m.dist, std::fabs(m.dy), m.dy > 0 ? "above" : "below");
 				else
-					std::snprintf(line, sizeof(line), "%s   %.0f m", g_markers[m.i].name.c_str(), m.dist);
+					std::snprintf(line, sizeof(line), "%s   %.0f m", compass_name(g_markers[m.i].name).c_str(), m.dist);
 				const float fs = small * 1.1f;
 				const ImVec2 ts = text_size(fs, line);
 				const float ty = top - ts.y - 6.f * s;
@@ -457,7 +466,9 @@ namespace
 		float widest = 0;
 		for (int i : g_pin_order) widest = std::max(widest, text_size(fs, g_markers[i].name.c_str()).x);
 		const float width = std::clamp(20.f * s + widest + 80.f * s, 380.f * s, 640.f * s), x1 = io.DisplaySize.x - 40.f * s, x0 = x1 - width;
-		float y = 120.f * s;
+		// The panel's top is level with the compass bar's top (44 px at 1080p; user after 6c: it looked like it
+		// was "just floating").
+		float y = 44.f * s + 10.f * s;
 		const float bottom = y + row * (1.5f + float(g_pin_order.size()));
 		panel(dl, x0 - 18.f * s, y - 10.f * s, x1 + 4.f * s, bottom, s);
 		head(dl, fs * 1.15f, x0, y, c_head(), "Objectives");

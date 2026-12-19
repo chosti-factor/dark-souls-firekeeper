@@ -60,10 +60,8 @@ Questions not settled yet, with what is known and what would settle each. Settle
 ## Look and style (build 6, decided; see FINDINGS "Look and style")
 - **Verdicts open:** sharpness at 4K, icon readability, effect wording for what's worn (build 6: "looks
   good" overall). Kerning: none (GDI reads no GPOS); only worth DirectWrite if spacing looks off.
-- **Where Andre (and other NPCs the scan misses) are kept (6c):** the 8000-object cap of the scan, another
-  class or a deeper list; 6c's deep search logs it (`Looking for ...`).
-- **Characters' position path (6b):** which of the player's paths is right for EnemyIns; settles with the
-  6b log line `Characters' position path` and "NPC here" lines next to people who are there.
+- **Characters' position path:** settled in 6b/6c (FINDINGS "Game memory"); still to see: whether the choice stays
+  steady across loads (6c switched between two good paths after 9 of 13 dropped).
 - **Optimus Princeps** (Manfred Klein, freeware; user OK'd it) stays in `mockup/fonts` only: not used after
   the switch to Cinzel.
 

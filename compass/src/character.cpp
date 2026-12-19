@@ -526,10 +526,14 @@ namespace
 	std::set<uintptr_t> g_extra_vts;
 	int g_scan_depth = 2;
 	constexpr size_t kScanCap = 60000; // objects looked at per scan (build 6b: 8000, maybe too few)
+	// Human NPCs (Siegmeyer, Rhea, Lautrec, Oswald, Big Hat Logan) are PlayerIns objects, like the player
+	// (6c deep search); collected from the start, the player's own one left out.
 	bool is_character(uintptr_t p)
 	{
+		static const uintptr_t vt_player = g_mod.vtable_of("PlayerIns@NS_FRPG");
 		uintptr_t v = 0;
-		return mem::plausible_ptr(p) && mem::read(p, v) && (v == g_vt_enemy || g_extra_vts.count(v));
+		if (!mem::plausible_ptr(p) || p == g_player || !mem::read(p, v)) return false;
+		return v == g_vt_enemy || (vt_player && v == vt_player) || g_extra_vts.count(v);
 	}
 
 	uintptr_t world_chr_man()
@@ -552,7 +556,9 @@ namespace
 			std::vector<uintptr_t> next;
 			for (uintptr_t at : layer)
 			{
-				const size_t size = depth == 0 ? 0x4000 : 0x800;
+				// 0x2000 at depth 1: Andre's EnemyIns sits at WorldChrManImp->+0x7B8->+0x1DF8 (6c), past the 0x800
+				// read before.
+				const size_t size = depth == 0 ? 0x4000 : 0x2000;
 				std::vector<uintptr_t> b(size / 8);
 				if (!mem::copy(at, b.data(), size)) continue;
 				for (uintptr_t ptr : b)
