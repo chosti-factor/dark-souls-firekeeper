@@ -163,7 +163,13 @@ Other files Firekeeper writes for the add-on:
 ## Minimap: decisions and why
 
 - **Request (user, 2026-12-19):** "how much work would it be to draw a minipap to the obejctive?" with three
-  Skyrim mods for inspiration. Build 5a; not yet seen in game.
+  Skyrim mods for inspiration. Build 5a seen in game 2026-12-19 at the Undead Parish / Sen's Fortress gate
+  (log + 2 clips); user: "both clips show the map, which looks nice". Blighttown, the Depths and Anor Londo
+  not seen in game yet (offline previews only).
+- **Cost (measured, 5a log, 4K screen):** 0.24-0.87 ms per frame for 2,250-4,200 cells drawn.
+- **Which map you're on (measured):** the floor nearest under your feet. At Sen's gate it switched between
+  Undead Parish (m10_01) and Sen's Fortress (m15_00) three times while standing in the gateway: harmless,
+  the two maps are linked so the same floors show.
 - **Drawn from the collision floors,** not the game's map textures (DSR has no in-game map). Each 1 m cell
   shows the highest floor at most 2 m above your feet: what's over your head is cut away (Detailed
   MiniMap's cutaway idea). Floors near your height bright, darker further down, gone past 30 m. A cell

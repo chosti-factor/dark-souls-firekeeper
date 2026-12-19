@@ -57,10 +57,23 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   (Reusing code needs the user's OK, given here, AND a licence that allows it in this public repo: not
   checked yet; the check was stopped.) Build 4e: kind "merchant" (Merchants and blacksmiths, coin icon)
   = NPCs matching a ShopLineupParam owner; LB/RB no longer switch pages. Waiting: names of NPC icons where
-  nobody stands. Minimap: estimate given after the 2026-12-19 doc sweep (see Next), waiting for a go.
+  nobody stands. Minimap: estimate given after the 2026-12-19 doc sweep; go given, built as 5a/5b (see below).
   And (user): "also, change the distance to 100m vs 120m, and for bosses, 50m". Done in 4e: marker range
   100 m, bosses and fog gates (same kind) 50 m; new settings keys MarkerRange/BossRange (the old saved
   Range=120 is ignored).
+- Minimap go-ahead (user, 2026-12-19): after the 5a plan, asked "are you using inspo or code from the mods i
+  suggested?" (answer: neither yet, I hadn't opened them), then "ye" (read them first), then "check the source
+  for wayfarers first, it's in my downloads", then "build". After the 5a test: "look at logs. i also took two
+  clips ... the first clip shows an npc which appears in game, which may help you narrow down those who don't.
+  it also shows the objective menu opened by the back key. it will show some misalignment between the
+  character and objective windows, also show that the text with the key instructions at the bottom doesn't fit
+  the window. the second clip is to show that both entrance icons appear in the compass when approaching an
+  entrance/exit and only one is necessary. both clips show the map, which looks nice." Then "Yes, build 5b".
+- Style (user, 2026-12-19, word for word): "also, let's talk style. i think the color palette you're using is
+  not bad, it sorta fits the Dark Souls style, but the font and some icons don't really fit. Any font/icon
+  suggestions that could fit better in the compass, menus, and map we're adding? As simple/clean as we can
+  while still fitting with the Dark Souls aesthetic?" Then: "or does this fit better in the main chat?"
+  (agreed: yes, decide it there after 5b is merged; suggestions in RESEARCH "Look and style").
 - Pin list scrolling (user): "it would be nice if i hold dpad up down in the objectives menu, that the
   selection would move instead of me having to press the button several times."
 - After test 1b: "there were too many bonfire icons to be able to read clearly ... i'd prefer only
@@ -184,6 +197,8 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
    that grid, approximate: ladders, drops and elevators would fail; or on the game's navmesh, a new format)
    = 1-2 days more. Best in a fresh session (the Havok session's brief style). Earlier estimate "3-6 weeks"
    (2026-12-18, CLAUDE.md) was before the collision shapes could be read.
+6b. Look and style: fonts and icons (RESEARCH "Look and style"), for the main chat after the minimap branch
+   is merged (touches most of compass/src/main.cpp).
 7. Character panel: effect names only for effects with an icon; check 4d's list and equip load in game.
 8. Draft dark-souls-modding skill updates for the user (PlayerGameData layout, equip id overlap, effect
    list nodes, character position path, MenuMan+0x50, hkx format, map default place, hit filter 8).

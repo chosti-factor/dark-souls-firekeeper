@@ -22,13 +22,12 @@ Questions not settled yet, with what is known and what would settle each. Settle
   with `*`. Also not confirmed: the stat order (VIT ATN END STR DEX RES INT FTH) and the ring factors.
 - **Effect list after build 4d** (measured, not seen in game).
 
-## Minimap (asked 2026-12-19; build 5a, not yet seen in game)
-- **Readable in game?** Offline previews (Firelink, Depths, Archives, Blighttown) looked clear; in game not
-  seen. Would settle it: the 5a test (TODO) and the user's words on Blighttown and the Depths.
-- **Map at seams** (assumed): the map you're on = the floor nearest under your feet within 1 cell. Could
-  flip at map borders. Would settle it: `Minimap: now on ...` lines in the log.
-- **Cost per frame** (assumed under 1 ms): up to ~6,600 cells looked up and drawn as row runs. The log's
-  10-s line gives the time.
+## Minimap (asked 2026-12-19; 5a seen in game, 5b not yet)
+- **Readable where floors stack?** Seen and liked at the Parish / Sen's gate (FINDINGS). Blighttown, the
+  Depths and Anor Londo: offline previews only. Would settle it: the user's words after playing there.
+- **Other map seams** (assumed harmless like Sen's gate): `Minimap: now on ...` lines in later logs.
+- **5b fixes** (measured offline, not seen in game): minimap 35 px higher, seams, one entrance per crossing,
+  panel layout, NPC presence (TODO "Test build 5b").
 - **Character facing** for the arrow: not found in memory (PlayerIns rotation); the arrow shows the camera.
 - **Route to the objective (later, not built).** How it would go, after Wayfarer's road graph (idea only):
   walkable cells from `-minimap.bin` (a floor and its neighbour within ~0.6 m up, any drop down to ~4 m
@@ -39,3 +38,19 @@ Questions not settled yet, with what is known and what would settle each. Settle
   `.mcg`, `.mcp` and a text `.nvmdump`; seen, formats not decoded; the mcg/mcp pair is assumed to be the
   navmesh's room graph) or hand-made links (ladder objects from the map files could give some). 1–2 days, plus the
   navmesh if needed.
+
+## Look and style (asked 2026-12-19, to decide in the main chat)
+- **The user's verdict** (seen in game): the colours "sorta fit the Dark Souls style"; the font and some
+  icons don't. Cause (measured): all text uses ReShade's built-in programmer's font; the person and coin
+  icons are generic shapes.
+- **Fonts suggested** (not tried): EB Garamond for body text (reads better small than Cormorant Garamond),
+  Cinzel for headings and N/E/S/W (carved Roman capitals). Both SIL OFL, so they may ship in this public
+  repo. Optimus Princeps looks very Souls-like but is freeware with an unclear licence: avoid.
+- **How to load them** (open): quickest test is ReShade's own font setting (Settings tab), which also
+  changes ReShade's menus. Loading our own fonts into the ImGui font atlas that a ReShade 6.9 add-on shares
+  with ReShade is not checked yet.
+- **Icons suggested** (drawn shapes, no game art): bonfire = coiled sword in a flame; boss = plain skull or
+  a soul wisp; fog gate = arch with white haze; NPC = hooded head and shoulders; merchant = coin pouch,
+  blacksmith = hammer on anvil (if they're split); item = glowing dot (already fits); entrance = archway
+  outline without green; pinned = gold ring. Panels: square corners, near-black fading at the edges, thin
+  dull-gold lines, titles in Cinzel; minimap rim a thin double gold line.
