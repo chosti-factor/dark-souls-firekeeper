@@ -34,7 +34,7 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   find/extrapolate from what we have)". Test build 4a: character panel under the objectives list.
   After 4a (user): "don't need position x y z displayed, as it doesn't really give me important info. it's
   onhly important to the code. but leave it alone for now. testing first." -> drop the Position line after
-  the 4a test.
+  the 4a test. Done in 4c.
 - After 4a/4b (user, 2026-12-18): "1) way too many icons in the compass, 2) many of the people icons seem to
   be duplicates and many seem to lead to where no npcs, so they may be placeholders for npcs that will
   appear in the future or have appeared and left 3) i should have been more clear: i want the additional
@@ -49,10 +49,13 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
   should have a separate tag for merchant nps/blaksmiths. i'll also take names on the next run of the
   missing npcs so youhave something to work with. the objection selection window doesn't need the rb and
   lb to navigate pages, it already has the dpad left/right to navigate and it feels good. also, how that
-  you know havok collision, how much work would it be to draw a minipap to the obejctive?" (with three
-  Skyrim minimap mods for inspiration). Build 4e: kind "merchant" (Merchants and blacksmiths, coin icon)
+  you know havok collision, how much work would it be to draw a minipap to the obejctive? here are some
+  skyrim mods to take inspiration/code from: https://www.nexusmods.com/skyrimspecialedition/mods/200047,
+  https://github.com/Neutral9/DetailedMiniMap, https://www.nexusmods.com/skyrimspecialedition/mods/194402".
+  (Reusing code needs the user's OK, given here, AND a licence that allows it in this public repo: not
+  checked yet; the check was stopped.) Build 4e: kind "merchant" (Merchants and blacksmiths, coin icon)
   = NPCs matching a ShopLineupParam owner; LB/RB no longer switch pages. Waiting: names of NPC icons where
-  nobody stands. Minimap: estimate given, waiting for a go.
+  nobody stands. Minimap: estimate given after the 2026-12-19 doc sweep (see Next), waiting for a go.
   And (user): "also, change the distance to 100m vs 120m, and for bosses, 50m". Done in 4e: marker range
   100 m, bosses and fog gates (same kind) 50 m; new settings keys MarkerRange/BossRange (the old saved
   Range=120 is ignored).
@@ -134,3 +137,15 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
    (boss killed, bell rung) where known.
 3. A "Compass" page in Firekeeper that writes the marker file (today: the command line only).
 4. Release: version 0.2.0 with the add-on in the release (the GitHub build now builds it).
+5. NPC icons where nobody stands (4c): the user will note names next run. Then: find an "enabled" flag on
+   EnemyIns, or the scripts' enable/disable events.
+6. Minimap toward the objective (asked 2026-12-19; ESTIMATE, not started): Firekeeper bakes the collision
+   floors into a fine height grid (like the area map, ~2 m cells); the add-on draws the floors around you
+   within a height band (DS stacks floors), you, facing, markers and the pinned objective's direction.
+   About 1-2 days of my work plus 2-3 test rounds. A drawn route to the objective needs pathfinding (on
+   that grid, approximate: ladders, drops and elevators would fail; or on the game's navmesh, a new format)
+   = 1-2 days more. Best in a fresh session (the Havok session's brief style). Earlier estimate "3-6 weeks"
+   (2026-12-18, CLAUDE.md) was before the collision shapes could be read.
+7. Character panel: effect names only for effects with an icon; check 4d's list and equip load in game.
+8. Draft dark-souls-modding skill updates for the user (PlayerGameData layout, equip id overlap, effect
+   list nodes, character position path, MenuMan+0x50, hkx format, map default place, hit filter 8).
