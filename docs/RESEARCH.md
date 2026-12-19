@@ -19,7 +19,20 @@ Questions not settled yet, with what is known and what would settle each. Settle
   with `*`. Also not confirmed: the stat order (VIT ATN END STR DEX RES INT FTH) and the ring factors.
 - **Effect list after build 4d** (measured, not seen in game).
 
-## Minimap (asked 2026-12-19, not started)
-- Toward the pinned objective, drawn from the collision floors. Estimate: 1-2 days of work plus 2-3 test
-  rounds; a drawn route needs pathfinding, 1-2 days more (see TODO). Open: how to draw stacked floors
-  readably, and whether the game's navmesh is worth decoding for the route.
+## Minimap (asked 2026-12-19; build 5a, not yet seen in game)
+- **Readable in game?** Offline previews (Firelink, Depths, Archives, Blighttown) looked clear; in game not
+  seen. Would settle it: the 5a test (TODO) and the user's words on Blighttown and the Depths.
+- **Map at seams** (assumed): the map you're on = the floor nearest under your feet within 1 cell. Could
+  flip at map borders. Would settle it: `Minimap: now on ...` lines in the log.
+- **Cost per frame** (assumed under 1 ms): up to ~6,600 cells looked up and drawn as row runs. The log's
+  10-s line gives the time.
+- **Character facing** for the arrow: not found in memory (PlayerIns rotation); the arrow shows the camera.
+- **Route to the objective (later, not built).** How it would go, after Wayfarer's road graph (idea only):
+  walkable cells from `-minimap.bin` (a floor and its neighbour within ~0.6 m up, any drop down to ~4 m
+  one way); coarse nodes every ~8 m (one per block, on a floor), linked with the walking cost between them
+  by a local search on the fine cells; A* on the coarse graph toward the first pin, refined near the player,
+  redone when you leave the line. Fails where the floors don't connect: ladders, lifts, elevators, warps,
+  doors that are walls in collision. Those need the game's navigation data (each map folder has `<map>.nvmbnd.dcx`,
+  `.mcg`, `.mcp` and a text `.nvmdump`; seen, formats not decoded; the mcg/mcp pair is assumed to be the
+  navmesh's room graph) or hand-made links (ladder objects from the map files could give some). 1–2 days, plus the
+  navmesh if needed.

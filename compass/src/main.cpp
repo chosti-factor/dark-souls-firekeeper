@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -20,6 +21,7 @@
 #include <unordered_map>
 #include "character.hpp"
 #include "input.hpp"
+#include "minimap.hpp"
 #include "probe.hpp"
 
 extern "C" __declspec(dllexport) const char *NAME = "Firekeeper Compass";
@@ -39,6 +41,9 @@ namespace
 	float g_boss_range = 50.f;    // user: bosses (and fog gates, same kind) within 50 m
 	int g_max_markers = 6, g_max_per_kind = 2; // total on the bar, and per kind
 	float g_item_range = 40.f; // items are many: shown only this close
+	// Minimap (bottom right): my picks for test build 5a.
+	bool g_show_minimap = true, g_minimap_north_up = false;
+	float g_minimap_range = 40.f, g_minimap_alpha = 0.9f, g_minimap_size = 1.f;
 
 	struct Kind { const char *id; const char *label; bool shown; };
 	// The pin list's pages, in order. Quest Objectives (route steps from walkthroughs, in our own words)
@@ -101,6 +106,7 @@ namespace
 	void load_files()
 	{
 		load_areas();
+		probe::note(minimap::load(g_base_path + L"-minimap.bin").c_str());
 		std::ifstream in(g_base_path + L"-markers.tsv");
 		std::string line;
 		while (std::getline(in, line))
@@ -423,6 +429,270 @@ namespace
 		return y + row * 0.6f;
 	}
 
+	// ---------- minimap (bottom right, above the souls counter) ----------
+	// Drawn from the collision floors (FirekeeperCompass-minimap.bin). Each 1 m cell shows the highest floor
+	// at most 2 m above your feet: Dark Souls stacks floors, so what's over your head is cut away. Floors
+	// near your height are bright and fade darker the further down they are (gone past 30 m). A cell with
+	// nothing below but a floor up to 10 m above shows it faint (the top of a staircase). Dark lines mark
+	// the edge of the ground, steps (2-4 m) and drops (over 4 m). Only floors of the map you stand on and
+	// the maps the game loads with it (overlapping maps such as the Kiln and the Tomb don't mix).
+
+	int g_mm_map = -1;          // the map you stand on (last known)
+	bool g_mm_first = true;     // log the first position once
+	double g_mm_next_log = 0;
+
+	bool linked_map(int map, int mi) { return map < 0 || minimap::linked(map, mi); }
+
+	int floor_map_at(const Vec3 &p)
+	{
+		const float c = minimap::cell();
+		const int px = int(std::floor(p.x / c)), pz = int(std::floor(p.z / c));
+		float best = 1e9f; int map = -1;
+		for (int dz = -1; dz <= 1; ++dz)
+			for (int dx = -1; dx <= 1; ++dx)
+			{
+				int n = 0; const minimap::Floor *f = minimap::floors(px + dx, pz + dz, n);
+				for (int k = 0; k < n; ++k)
+				{
+					const float d = p.y - minimap::height(f[k]);
+					const float score = (d < -1.f ? 100.f - d : d) + (dx || dz ? 0.5f : 0.f); // under the feet first
+					if (score < best) { best = score; map = f[k].map; }
+				}
+			}
+		return best < 20.f ? map : -1;
+	}
+
+	void draw_minimap(const ProbeView &v)
+	{
+		if (!g_show_minimap || !minimap::loaded()) return;
+		Vec3 p; if (!probe::live_position(p)) return;
+		const auto t0 = std::chrono::steady_clock::now();
+		ImGuiIO &io = ImGui::GetIO();
+		ImDrawList *dl = ImGui::GetForegroundDrawList(nullptr);
+		const float s = io.DisplaySize.y / 1080.f, op = std::clamp(g_minimap_alpha, 0.1f, 1.f);
+		const float R = 135.f * s * std::clamp(g_minimap_size, 0.5f, 2.f);
+		const float cx = io.DisplaySize.x - 60.f * s - R, cy = io.DisplaySize.y - 140.f * s - R;
+		const float range = std::clamp(g_minimap_range, 10.f, 200.f), ppm = R / range;
+
+		float heading = 0;
+		const bool have_heading = v.have_heading && probe::heading_from(v.camera_matrix, v.camera_variant, heading);
+		const float rot = g_minimap_north_up || !have_heading ? 0.f : heading * 0.01745329f;
+		const float cr = std::cos(rot), sr = std::sin(rot);
+		// World offset (x east, z north) to the screen: up = where the camera looks (or north).
+		auto to_screen = [&](float dx, float dz) -> ImVec2 { return { cx + (dx * cr - dz * sr) * ppm, cy - (dx * sr + dz * cr) * ppm }; };
+
+		const int map_now = floor_map_at(p);
+		if (map_now >= 0 && map_now != g_mm_map)
+		{
+			char msg[160]; std::snprintf(msg, sizeof(msg), "Minimap: now on %s at (%.1f, %.1f, %.1f)", minimap::map_name(map_now), p.x, p.y, p.z);
+			probe::note(msg);
+			g_mm_map = map_now;
+		}
+		if (g_mm_first)
+		{
+			char msg[200]; std::snprintf(msg, sizeof(msg), "Minimap: first position (%.1f, %.1f, %.1f), map %s, disc %.0f px at (%.0f, %.0f), range %.0f m, %s",
+				p.x, p.y, p.z, minimap::map_name(g_mm_map), 2 * R, cx, cy, range, g_minimap_north_up ? "north up" : "turns with the camera");
+			probe::note(msg);
+			g_mm_first = false;
+		}
+
+		// The disc: a darker "side" a little lower for depth, then the face.
+		dl->AddCircleFilled({ cx, cy + 4.f * s }, R + 2.f * s, col(12, 10, 8, 0.6f * op), 64);
+		dl->AddCircleFilled({ cx, cy }, R, col(0, 0, 0, 0.5f * op), 64);
+
+		// Local grid: kind 0 = no floor, 1 = floor at or below you (h = its height), 2 = only a floor above, 3 = outside the disc.
+		const float c = minimap::cell();
+		const int n = int(std::ceil(range / c)) + 1, w = 2 * n + 1;
+		const int pix = int(std::floor(p.x / c)), piz = int(std::floor(p.z / c));
+		static std::vector<uint8_t> kind; static std::vector<float> hgt;
+		kind.assign(size_t(w) * w, 0); hgt.assign(size_t(w) * w, 0.f);
+		int drawn = 0, above = 0;
+		float under = 1e9f;
+		for (int j = 0; j < w; ++j)
+			for (int i = 0; i < w; ++i)
+			{
+				const int ix = pix - n + i, iz = piz - n + j;
+				const float dx = (ix + 0.5f) * c - p.x, dz = (iz + 0.5f) * c - p.z;
+				const size_t k = size_t(j) * w + i;
+				if (dx * dx + dz * dz > range * range) { kind[k] = 3; continue; }
+				int cnt = 0; const minimap::Floor *f = minimap::floors(ix, iz, cnt);
+				float best = -1e9f, up = 1e9f;
+				for (int q = 0; q < cnt; ++q)
+				{
+					if (!linked_map(g_mm_map, f[q].map)) continue;
+					const float h = minimap::height(f[q]);
+					if (h <= p.y + 2.f) { if (h > best) best = h; }
+					else if (h <= p.y + 10.f && h < up) up = h;
+				}
+				if (best > -1e9f && p.y - best <= 30.f) { kind[k] = 1; hgt[k] = best; ++drawn; if (ix == pix && iz == piz) under = p.y - best; }
+				else if (up < 1e9f) { kind[k] = 2; hgt[k] = up; ++above; }
+			}
+
+		// Cells: runs along each row with the same shade become one quad.
+		auto shade = [&](size_t k) -> int
+		{
+			if (kind[k] == 2) return 100;
+			const float d = p.y - hgt[k]; // metres below you
+			return int(std::round(std::clamp((d - 1.5f) / 22.f, 0.f, 1.f) * 12.f));
+		};
+		auto shade_col = [&](int b) -> ImU32
+		{
+			if (b == 100) return col(120, 135, 150, 0.25f * op);
+			const float t = b / 12.f;
+			return col(int(205 - 135 * t), int(192 - 130 * t), int(160 - 110 * t), (0.85f - 0.35f * t) * op);
+		};
+		for (int j = 0; j < w; ++j)
+			for (int i = 0; i < w;)
+			{
+				const size_t k = size_t(j) * w + i;
+				if (kind[k] != 1 && kind[k] != 2) { ++i; continue; }
+				const int b = shade(k);
+				int e = i + 1;
+				while (e < w && (kind[size_t(j) * w + e] == 1 || kind[size_t(j) * w + e] == 2) && shade(size_t(j) * w + e) == b) ++e;
+				const float x0 = (pix - n + i) * c - p.x, x1 = (pix - n + e) * c - p.x;
+				const float z0 = (piz - n + j) * c - p.z, z1 = z0 + c;
+				dl->AddQuadFilled(to_screen(x0, z0), to_screen(x1, z0), to_screen(x1, z1), to_screen(x0, z1), shade_col(b));
+				i = e;
+			}
+
+		// Edges between neighbouring cells: the edge of the ground, steps and drops.
+		const ImU32 edge = col(25, 20, 15, 0.8f * op), step = col(40, 32, 24, 0.45f * op), drop = col(15, 10, 6, 0.95f * op);
+		auto seg = [&](float ax, float az, float bx, float bz, ImU32 cc, float th) { dl->AddLine(to_screen(ax, az), to_screen(bx, bz), cc, th); };
+		for (int j = 0; j < w; ++j)
+			for (int i = 0; i < w; ++i)
+			{
+				const size_t k = size_t(j) * w + i;
+				const float x0 = (pix - n + i) * c - p.x, z0 = (piz - n + j) * c - p.z;
+				for (int dir = 0; dir < 2; ++dir) // 0: the cell to the east, 1: the cell to the north
+				{
+					const int i2 = i + (dir == 0), j2 = j + (dir == 1);
+					if (i2 >= w || j2 >= w) continue;
+					const size_t k2 = size_t(j2) * w + i2;
+					const uint8_t a = kind[k], b = kind[k2];
+					if (a == 3 || b == 3 || (a != 1 && b != 1)) continue;
+					float th = 1.2f * s; ImU32 cc = edge;
+					if (a == 1 && b == 1)
+					{
+						const float dh = std::fabs(hgt[k] - hgt[k2]);
+						if (dh <= 2.f) continue; // steep ramps climb up to ~1.7 m per cell: no lines there
+						if (dh > 4.f) { cc = drop; th = 2.f * s; } else { cc = step; th = 1.f * s; }
+					}
+					if (dir == 0) seg(x0 + c, z0, x0 + c, z0 + c, cc, th);
+					else seg(x0, z0 + c, x0 + c, z0 + c, cc, th);
+				}
+			}
+
+		// Markers on the disc (same kinds and rules as the bar), then the pinned objectives.
+		const character::Live live = character::live_characters();
+		int markers = 0;
+		for (int i = 0; i < int(g_markers.size()); ++i)
+		{
+			const Marker &m = g_markers[i];
+			if (m.pinned) continue;
+			const Kind *kd = kind_of(m.kind);
+			if (kd && !kd->shown) continue;
+			const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
+			if (dx * dx + dz * dz > range * range * 0.85f || std::fabs(dy) > 30.f) continue;
+			if (m.kind == "item" && dx * dx + dy * dy + dz * dz > g_item_range * g_item_range) continue;
+			if (m.kind == "npc" || m.kind == "merchant")
+			{
+				bool there = false;
+				for (size_t q = 0; q + 2 < live.xyz.size() && !there; q += 3)
+				{
+					const float ex = live.xyz[q] - m.pos.x, ey = live.xyz[q + 1] - m.pos.y, ez = live.xyz[q + 2] - m.pos.z;
+					there = ex * ex + ey * ey + ez * ez < 25.f;
+				}
+				if (!there) continue;
+			}
+			const ImVec2 at = to_screen(dx, dz);
+			const float a = (std::fabs(dy) > 8.f ? 0.5f : 1.f) * op;
+			icon(dl, m, at.x, at.y, 5.f * s, a, false, false);
+			if (std::fabs(dy) > 4.f) arrow(dl, at.x + 9.f * s, at.y, 3.f * s, dy > 0, col(230, 222, 205, a));
+			++markers;
+		}
+		std::string pin_note = "no pin";
+		for (size_t q = 0; q < g_pin_order.size(); ++q)
+		{
+			const Marker &m = g_markers[g_pin_order[q]];
+			const float dx = m.pos.x - p.x, dy = m.pos.y - p.y, dz = m.pos.z - p.z;
+			const float flat = std::sqrt(dx * dx + dz * dz), dist = std::sqrt(flat * flat + dy * dy);
+			const float a = (q == 0 ? 1.f : 0.7f) * std::max(op, 0.6f);
+			const ImU32 gold = col(255, 210, 80, a);
+			const bool inside = flat < range * 0.9f;
+			if (inside)
+			{
+				const ImVec2 at = to_screen(dx, dz);
+				icon(dl, m, at.x, at.y, 6.f * s, a, true, false);
+				dl->AddCircle(at, 11.f * s, gold, 0, 1.5f * s);
+				if (std::fabs(dy) > 3.f) arrow(dl, at.x + 14.f * s, at.y, 3.5f * s, dy > 0, gold);
+			}
+			else
+			{
+				// Edge arrow on the rim, pointing the objective's way.
+				const ImVec2 far_pt = to_screen(dx / flat * range, dz / flat * range);
+				const float ux = (far_pt.x - cx) / R, uy = (far_pt.y - cy) / R; // unit, outward
+				const float tip = R + 9.f * s, base = R - 5.f * s, half = 7.f * s * (q == 0 ? 1.f : 0.75f);
+				const ImVec2 t{ cx + ux * tip, cy + uy * tip };
+				const ImVec2 b1{ cx + ux * base - uy * half, cy + uy * base + ux * half }, b2{ cx + ux * base + uy * half, cy + uy * base - ux * half };
+				dl->AddTriangleFilled(t, b1, b2, gold);
+				dl->AddTriangle(t, b1, b2, col(40, 25, 5, a), 1.f * s);
+				if (q == 0)
+				{
+					char d[32]; std::snprintf(d, sizeof(d), "%.0f m", dist);
+					const ImVec2 ts = text_size(14.f * s, d);
+					const float lx = cx + ux * (R - 24.f * s) - ts.x * 0.5f, ly = cy + uy * (R - 24.f * s) - ts.y * 0.5f;
+					text(dl, 14.f * s, lx, ly, gold, d);
+					if (std::fabs(dy) > 3.f) arrow(dl, lx + ts.x + 6.f * s, ly + ts.y * 0.5f, 3.5f * s, dy > 0, gold);
+				}
+			}
+			if (q == 0)
+			{
+				char msg[160]; std::snprintf(msg, sizeof(msg), "pin '%s' %.0f m (%.0f m flat, %+.0f m up) %s", m.name.c_str(), dist, flat, dy, inside ? "on the map" : "off the map");
+				pin_note = msg;
+			}
+		}
+
+		// Rim, north mark, the player arrow (the camera's direction), the area name.
+		dl->AddCircle({ cx, cy }, R, col(20, 16, 12, 0.9f * op), 64, 3.f * s);
+		dl->AddCircle({ cx, cy }, R - 2.f * s, col(200, 180, 140, 0.5f * op), 64, 1.f * s);
+		{
+			const ImVec2 north = to_screen(0.f, range);
+			const float ux = (north.x - cx) / R, uy = (north.y - cy) / R;
+			const ImVec2 ts = text_size(15.f * s, "N");
+			text(dl, 15.f * s, cx + ux * (R - 12.f * s) - ts.x * 0.5f, cy + uy * (R - 12.f * s) - ts.y * 0.5f, col(235, 225, 200, op), "N");
+		}
+		{
+			const float look = g_minimap_north_up && have_heading ? heading * 0.01745329f : 0.f; // north up: the arrow turns instead
+			const float fx = std::sin(look), fy = -std::cos(look), a = 9.f * s;
+			const ImVec2 tip{ cx + fx * a, cy + fy * a }, l{ cx - fx * a * 0.6f + fy * a * 0.7f, cy - fy * a * 0.6f - fx * a * 0.7f },
+				r{ cx - fx * a * 0.6f - fy * a * 0.7f, cy - fy * a * 0.6f + fx * a * 0.7f }, back{ cx - fx * a * 0.25f, cy - fy * a * 0.25f };
+			dl->AddTriangleFilled(tip, l, back, col(255, 255, 255, 0.95f));
+			dl->AddTriangleFilled(tip, back, r, col(255, 255, 255, 0.95f));
+			dl->AddTriangle(tip, l, back, col(0, 0, 0, 0.8f), 1.f * s);
+			dl->AddTriangle(tip, back, r, col(0, 0, 0, 0.8f), 1.f * s);
+		}
+		const char *area = area_at(p);
+		if (area)
+		{
+			const ImVec2 ts = text_size(15.f * s, area);
+			text(dl, 15.f * s, cx - ts.x * 0.5f, cy + R + 8.f * s, col(235, 225, 200, 0.9f * std::max(op, 0.6f)), area);
+		}
+
+		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+		const double now = ImGui::GetTime();
+		if (now >= g_mm_next_log)
+		{
+			char floor_note[48];
+			if (under > 1e8f) std::snprintf(floor_note, sizeof(floor_note), "no floor under you");
+			else std::snprintf(floor_note, sizeof(floor_note), "floor %.1f m under you", under);
+			char msg[400];
+			std::snprintf(msg, sizeof(msg), "Minimap: map %s, %d cells drawn + %d above, %s, %d markers, %s, %.2f ms",
+				minimap::map_name(g_mm_map), drawn, above, floor_note, markers, pin_note.c_str(), ms);
+			probe::note(msg);
+			g_mm_next_log = now + 10.0;
+		}
+	}
+
 	// ---------- character panel (top right, under the objectives) ----------
 
 	void draw_character(float y)
@@ -612,6 +882,11 @@ namespace
 		reshade::get_config_value(rt, "FirekeeperCompass", "MaxMarkersTotal", g_max_markers);
 		reshade::get_config_value(rt, "FirekeeperCompass", "MaxPerKind", g_max_per_kind);
 		reshade::get_config_value(rt, "FirekeeperCompass", "ItemRange", g_item_range);
+		reshade::get_config_value(rt, "FirekeeperCompass", "ShowMinimap", g_show_minimap);
+		reshade::get_config_value(rt, "FirekeeperCompass", "MinimapNorthUp", g_minimap_north_up);
+		reshade::get_config_value(rt, "FirekeeperCompass", "MinimapRange", g_minimap_range);
+		reshade::get_config_value(rt, "FirekeeperCompass", "MinimapOpacity", g_minimap_alpha);
+		reshade::get_config_value(rt, "FirekeeperCompass", "MinimapSize", g_minimap_size);
 		for (Kind &k : g_kinds) reshade::get_config_value(rt, "FirekeeperCompass", (std::string("Show_") + k.id).c_str(), k.shown);
 	}
 
@@ -628,6 +903,11 @@ namespace
 		reshade::set_config_value(rt, "FirekeeperCompass", "MaxMarkersTotal", g_max_markers);
 		reshade::set_config_value(rt, "FirekeeperCompass", "MaxPerKind", g_max_per_kind);
 		reshade::set_config_value(rt, "FirekeeperCompass", "ItemRange", g_item_range);
+		reshade::set_config_value(rt, "FirekeeperCompass", "ShowMinimap", g_show_minimap);
+		reshade::set_config_value(rt, "FirekeeperCompass", "MinimapNorthUp", g_minimap_north_up);
+		reshade::set_config_value(rt, "FirekeeperCompass", "MinimapRange", g_minimap_range);
+		reshade::set_config_value(rt, "FirekeeperCompass", "MinimapOpacity", g_minimap_alpha);
+		reshade::set_config_value(rt, "FirekeeperCompass", "MinimapSize", g_minimap_size);
 		for (Kind &k : g_kinds) reshade::set_config_value(rt, "FirekeeperCompass", (std::string("Show_") + k.id).c_str(), k.shown);
 	}
 
@@ -654,6 +934,7 @@ namespace
 		if (!hidden)
 		{
 			if (g_show_bar) draw_compass(v);
+			draw_minimap(v);
 			draw_objectives();
 		}
 		if (v.in_game || g_menu) draw_menu();
@@ -675,6 +956,11 @@ namespace
 		changed |= ImGui::SliderFloat("Item range (m)", &g_item_range, 10.f, 200.f, "%.0f", 0);
 		changed |= ImGui::SliderFloat("Boss and fog gate range (m)", &g_boss_range, 10.f, 300.f, "%.0f", 0);
 		changed |= ImGui::Checkbox("Show farther markers as small grey icons", &g_show_far_grey);
+		changed |= ImGui::Checkbox("Show minimap (bottom right)", &g_show_minimap);
+		changed |= ImGui::Checkbox("Minimap: north up (off = turns with the camera)", &g_minimap_north_up);
+		changed |= ImGui::SliderFloat("Minimap range (m)", &g_minimap_range, 20.f, 100.f, "%.0f", 0);
+		changed |= ImGui::SliderFloat("Minimap size", &g_minimap_size, 0.5f, 2.f, "%.2f", 0);
+		changed |= ImGui::SliderFloat("Minimap opacity", &g_minimap_alpha, 0.2f, 1.f, "%.2f", 0);
 		changed |= ImGui::Checkbox("Hide while a game menu is open", &g_hide_in_menus);
 		changed |= ImGui::Checkbox("Show test info under the bar", &g_show_debug);
 		if (changed) save_settings(rt);

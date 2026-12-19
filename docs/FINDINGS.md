@@ -128,6 +128,11 @@ Area entrances, in more detail:
 
 Other files Firekeeper writes for the add-on:
 - `-areas.tsv`: 4 m columns of each area's floor height range, for the Area line.
+- `-minimap.bin`: the minimap's floors (format in `write_minimap`, firekeeper/compass.py). 1 m cells, every
+  floor height in a cell (decimetres) with its map; floors of one map within 1 m in a cell are one (the
+  higher end kept). 660k cells, 1.6M floors, up to 33 floors in one cell, 7.4 MB, ~10 s to bake. Also the
+  maps the game loads together (connect collisions), so overlapping maps that don't link (the Kiln over the
+  Tomb) aren't drawn together. Measured.
 - `-effects.tsv`: every SpEffectParam row, with its icon and name.
 - `-equipment.tsv`: weapon, armour and ring weights.
 
@@ -153,6 +158,32 @@ Other files Firekeeper writes for the add-on:
   hidden from the game until released, so B no longer rolls.
 - **Quest Objectives (planned):** route steps in our own words, ticked from event flags. Generic
   walkthrough wording is fine; terms an author coined are reworded.
+
+## Minimap: decisions and why
+
+- **Request (user, 2026-12-19):** "how much work would it be to draw a minipap to the obejctive?" with three
+  Skyrim mods for inspiration. Build 5a; not yet seen in game.
+- **Drawn from the collision floors,** not the game's map textures (DSR has no in-game map). Each 1 m cell
+  shows the highest floor at most 2 m above your feet: what's over your head is cut away (Detailed
+  MiniMap's cutaway idea). Floors near your height bright, darker further down, gone past 30 m. A cell
+  with nothing below but a floor up to 10 m above shows it faint (stairs, hills going up). Lines: edge of
+  the ground; steps 2–4 m (thin); drops over 4 m (thick). Only the map you stand on (the floor nearest
+  under your feet) and the maps linked to it. My picks, measured on offline previews.
+- **Steps at 2 m, not 1.2 m:** floor triangles go up to 60° (|ny| ≥ 0.5), so steep ramps climb ~1.7 m per
+  cell; at 1.2 m Blighttown's ramps were striped with lines (offline preview, measured).
+- **Place and size (my picks):** round, bottom right above the souls counter (HP top left, objectives top
+  right, items bottom left), 270 px across at 1080p, 40 m around you; turns with the camera (option: north
+  up). Settings: on/off, north up, range 20–100 m, size 0.5–2, opacity. Hides with the bar.
+- **Markers:** same kinds and rules as the bar (NPC icons only where someone stands, items within the item
+  range); half-bright with an up/down arrow when more than 8 m / 4 m higher or lower. Pinned: icon with a
+  gold ring on the map, or a gold arrow on the rim (first pin: with distance and up/down).
+- **Player arrow = the camera's direction:** the character's own facing isn't read from memory yet.
+- **Reference mods (ideas only):** Detailed MiniMap (GitHub Neutral9/DetailedMiniMap, also Nexus 194402) is
+  GPL-3.0: its code can't be used without making this repo GPL. It renders the loaded 3D meshes from above
+  into a texture, with a cutaway above the head and quest targets pinned to the rim. The Wayfarer's Vantage
+  (Nexus 200047; the user's download "Source And Modders Guide") states no licence, so no code may be
+  used. It bakes one terrain height per point (outdoor relief, contours, tilt), which doesn't fit stacked
+  floors; its route search is in RESEARCH (Minimap).
 
 ## Character panel
 
@@ -196,5 +227,8 @@ shows only while the pin list is open, to its left (player).
 - **ReShade gamepad navigation:** it blocks mouse and keyboard from the game, but not XInput.
 - **Vortex top folders:** mod archives with a top folder make Vortex deploy into a game subfolder, where
   the files are silently inactive. Move the files up one level and deploy again.
+- **Worktrees lack `data/`:** Paramdex is git-ignored, so `python -m firekeeper.compass` run from a git
+  worktree writes markers without items and fails on the effects file (seen 2026-12-19: 288 markers instead
+  of 708). Link the main checkout's `data` into the worktree first (a junction), then rerun.
 - **Steam "Verify integrity":** it silently replaces every non-original file in the game folder. Never run
   it with Vortex links deployed.

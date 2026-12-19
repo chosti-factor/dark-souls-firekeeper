@@ -184,6 +184,24 @@ class TestCompassMarkers(unittest.TestCase):
             self.assertIn("\tHavel's Ring", eq.read_text(encoding="utf-8") if compass.write_equipment(data, eq) else "")
             self.assertIn("125000\t-1", fx.read_text(encoding="utf-8"))  # the merge's effect: no icon
 
+    def test_minimap_file(self):
+        import tempfile, pathlib
+        from firekeeper import compass
+        data = compass.GameData(pathlib.Path(S["game_dir"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp, "mm.bin")
+            cells, floors = compass.write_minimap(data, path)
+            back = compass.read_minimap(path)
+        self.assertEqual(len(back["cells"]), cells)
+        self.assertEqual(sum(len(f) for f in back["cells"].values()), floors)
+        self.assertIn("m10_02", back["maps"])
+        # Where the player stood at the Firelink bonfire in the compass test: a Firelink floor within 1 m.
+        here = back["cells"].get((-52, 54), [])
+        self.assertTrue(any(m == "m10_02" and abs(h + 60.6) < 1.0 for h, m in here), here)
+        # Firelink Shrine and Undead Burg load together (connect collisions).
+        i, j = back["maps"].index("m10_01"), back["maps"].index("m10_02")
+        self.assertIn((i, j), back["links"])
+
     def test_all_kinds(self):
         from firekeeper import compass
         markers = compass.all_markers(__import__("pathlib").Path(S["game_dir"]))

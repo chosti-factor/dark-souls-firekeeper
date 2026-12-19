@@ -92,6 +92,29 @@ The add-on logs to `FirekeeperCompass.log` in the game folder (previous run: `.p
 | 4c | Fewer icons (6 in all, 2 per kind, items within 40 m); NPC icons only where a loaded character stands (layout learnt on the player); character panel only with the pin list open; Y shows/hides a kind from the pin list. Log: character positions and the effect list found; weapons missing from the load sum (id clash); effects flickered. No visual verdict yet. |
 | 4d | Load sum includes weapons (ids keyed by kind); effect list walked from its own node (no flicker). Not yet tested. |
 | 4e | Merchants and blacksmiths as their own kind (coin icon, own page and switch); pages only with D-pad left/right. 4c seen: icon count "much better"; some person icons still where nobody is. |
+| 5a | Minimap (bottom right) from the collision floors: floors around you within a height band, ledges, markers, the pinned objective (edge arrow off the map), area name. Not yet tested. |
+
+## Test build 5a: minimap (what to try, what the log should say)
+
+Data: `python -m firekeeper.compass "<game folder>"` now also writes `FirekeeperCompass-minimap.bin`
+(1 m cells, every floor height per cell; 7.4 MB). Offline previews looked readable at Firelink, the
+Depths/Burg and the Archives; on steep Blighttown ramps step lines were raised from 1.2 to 2 m to avoid
+stripes (measured on previews, not seen in game).
+
+| Try | Expect on screen | Expect in the log |
+|---|---|---|
+| Load a character | Round map bottom right, ~270 px at 1080p, above the souls counter: floors around you (40 m), white arrow in the centre pointing up, N on the rim, the area name under it | `Minimap: 1013 chunks, 1598081 floors, 17 maps, ... links, cell 1.0 m`, then `Minimap: first position (...), map m10_02, disc 270 px at (...)` |
+| Turn the camera | The map turns so up = where the camera looks; N moves round the rim | (nothing) |
+| Firelink: walk up the hill toward the aqueduct / Undead Burg | Ground under you bright; the hill above shows faint grey-blue until you climb it; ledges as dark lines | `Minimap: now on m10_01 ...` when crossing into the Burg |
+| Go down somewhere stacked (Depths, Blighttown, Anor Londo inside) | Floors over your head cut away; floors far below darker; nothing deeper than 30 m | Every 10 s: `Minimap: map mXX_YY, N cells drawn + M above, floor X m under you, K markers, pin ..., T ms` |
+| Pin something far away (Back, A) | Gold arrow on the rim pointing its way with "123 m" and an up/down arrow; when within ~36 m, its icon on the map with a gold ring | `pin '<name>' ... off the map` / `on the map` in the 10-s line |
+| Near bonfires, merchants, items | Their icons on the map (same rules as the bar); half-bright when more than 8 m higher or lower, with a small up/down arrow | (nothing) |
+| Open a menu, a loading screen | Minimap hidden with the bar | (nothing) |
+| Settings: untick "Show minimap"; tick north up; change range, size, opacity | Gone / north stays up and the arrow turns instead / scale changes; kept after a restart | (nothing) |
+| Performance | No stutter | the 10-s line's `T ms` (my guess: under 1 ms) |
+
+Tell me: is it readable in Blighttown and the Depths, is it the right size and place, wrong map at seams
+(`now on ...` flipping back and forth), and anywhere the floors look wrong.
 
 ## Test build 4c: what to try, what the log should say
 
@@ -141,7 +164,8 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
 4. Release: version 0.2.0 with the add-on in the release (the GitHub build now builds it).
 5. NPC icons where nobody stands (4c): the user will note names next run. Then: find an "enabled" flag on
    EnemyIns, or the scripts' enable/disable events.
-6. Minimap toward the objective (asked 2026-12-19; ESTIMATE, not started): Firekeeper bakes the collision
+6. Minimap toward the objective (asked 2026-12-19; build 5a, see its test table). Route: see RESEARCH.
+   Original estimate: Firekeeper bakes the collision
    floors into a fine height grid (like the area map, ~2 m cells); the add-on draws the floors around you
    within a height band (DS stacks floors), you, facing, markers and the pinned objective's direction.
    About 1-2 days of my work plus 2-3 test rounds. A drawn route to the objective needs pathfinding (on
