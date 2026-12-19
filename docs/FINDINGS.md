@@ -326,6 +326,11 @@ addresses (a few days, a guess) and format readers.
   30 m in 3D as the goal, which was the player's floor 20 m above; from 7d the goal must be on the
   objective's level (4 m up/down, 10 m across) or there is no line.
 
+- **NPCs that aren't there (measured 2026-12-19, build 7d dumps).** The game keeps absent NPCs loaded and
+  standing exactly at their spots (Frampt at the shrine and at the Lordvessel, Siegmeyer, Patches...), so a
+  character at the spot proves nothing. EnemyIns +0x26C (int) was -1 for the 4 present at Firelink and 1
+  for all absent ones and for NPCs in other maps; see TODO "Build 7d test" for what's still open.
+
 ## Character panel
 
 The player asked for "character name, equip load, active status effects, area name if it is easy". It
