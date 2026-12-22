@@ -17,6 +17,9 @@ Questions not settled yet, with what is known and what would settle each. Settle
 - **The game's own loading flag:** build 2d logs "Loading-flag candidates" (fields of MenuMan, GameMan,
   FadeMan, FrpgMenuSys that changed at the load start and changed back before the player moved). Not
   read yet; the compass waits for movement instead.
+- **A loaded character stands at a kindle-able bonfire's spot** (assumed: the bonfire's talk "character").
+  Would settle it: the enemy part the map file (MSB) places at that spot, and whether its talk id is the
+  bonfire menu's.
 
 ## Compass markers
 - **NPC icons where nobody stands** (seen in game, 4c). 5a clip: Siegmeyer stands at Sen's gate (his marker
