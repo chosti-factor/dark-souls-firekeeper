@@ -380,6 +380,8 @@ Build 3's table below still applies (bonfires, bosses, NPCs, items, entrances, f
 
 ## Next
 
+- **Firekeeper: find Vortex mods wherever they are kept** (found 2026-12-31 by reading the code; not tried in the program). `autodetect()` in `firekeeper/workspace.py` only looks in `%APPDATA%\Vortex\<game>\mods`. When Vortex's mod staging folder has been moved (as on 2026-12-29, to the game's own drive), it finds none, so the mods are missing from the lists until the folder is set by hand in the settings. Fix: read `stagingPath` from `vortex.deployment.json` in the game folder first, and use a saved path only while it exists.
+
 1. Done in build 3 (see the table above). Still to do: hide collected items (ItemLotParam's
    getItemFlagId, e.g. 51010000, read from the game's event flags in memory) and killed bosses;
    better area entrances. User: "could there be more than the 16 you found?" Options A (widen, ~45-50,
