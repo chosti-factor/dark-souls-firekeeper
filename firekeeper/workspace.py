@@ -35,11 +35,14 @@ def load_settings():
     if os.path.exists(SETTINGS_PATH):
         with open(SETTINGS_PATH, encoding="utf-8") as fh:
             s.update(json.load(fh))
-    if not s["game_dir"] or not s["vortex_mods_dir"]:
-        guess = autodetect(s["game"])
-        for k, v in guess.items():
-            if not s.get(k) and v:
-                s[k] = v
+    # A saved Vortex folder that is gone (moved to another drive) is looked up again.
+    vortex_ok = os.path.isdir(s["vortex_mods_dir"])
+    if not s["game_dir"] or not vortex_ok:
+        guess = autodetect(s["game"], s["game_dir"])
+        if not s["game_dir"]:
+            s["game_dir"] = guess["game_dir"]
+        if not vortex_ok and guess["vortex_mods_dir"]:
+            s["vortex_mods_dir"] = guess["vortex_mods_dir"]
     return s
 
 
@@ -48,24 +51,28 @@ def save_settings(s):
         json.dump(s, fh, indent=2)
 
 
-def autodetect(game_id):
-    """Find the Steam install and the Vortex staging folder."""
+def autodetect(game_id, game_dir=""):
+    """Find the Steam install (unless given) and the Vortex staging folder."""
     game = games.get(game_id)
-    found = {"game_dir": "", "vortex_mods_dir": ""}
+    found = {"game_dir": game_dir, "vortex_mods_dir": ""}
     libs = []
     vdf = r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf"
     if os.path.exists(vdf):
         with open(vdf, encoding="utf-8", errors="replace") as fh:
             libs = [p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', fh.read())]
-    for lib in libs:
+    for lib in [] if game_dir else libs:
         cand = os.path.join(lib, "steamapps", "common", game.steam_folder)
         if os.path.isdir(cand) and any(f.lower().endswith(".exe") for f in os.listdir(cand)):
             found["game_dir"] = cand
             break
     appdata = os.environ.get("APPDATA", "")
-    vm = os.path.join(appdata, "Vortex", game.vortex_id, "mods")
-    if os.path.isdir(vm):
-        found["vortex_mods_dir"] = vm
+    # Vortex writes down where the mods are when it deploys; the folder can be on any
+    # drive. Its usual place comes second, for a game nothing is deployed to.
+    for vm in (deployment(found["game_dir"]).get("stagingPath") or "",
+               os.path.join(appdata, "Vortex", game.vortex_id, "mods")):
+        if os.path.isdir(vm):
+            found["vortex_mods_dir"] = vm
+            break
     return found
 
 
@@ -94,14 +101,18 @@ def _md5(path):
     return h.hexdigest()
 
 
+def deployment(game_dir):
+    """Vortex's own record in the game folder of what it deployed; {} without one."""
+    p = os.path.join(game_dir, "vortex.deployment.json") if game_dir else ""
+    if not os.path.exists(p):
+        return {}
+    with open(p, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 def vortex_deployed(game_dir):
     """Mod folder names Vortex currently deploys into the game."""
-    p = os.path.join(game_dir, "vortex.deployment.json")
-    if not os.path.exists(p):
-        return set()
-    with open(p, encoding="utf-8") as fh:
-        d = json.load(fh)
-    return {f["source"] for f in d.get("files", [])}
+    return {f["source"] for f in deployment(game_dir).get("files", [])}
 
 
 class Workspace:

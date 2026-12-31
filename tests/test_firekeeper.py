@@ -4,9 +4,12 @@ Tests skip themselves when the files they need aren't on this PC.
 Paths come from settings.json (or auto-detection), like the app.
 """
 import glob
+import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -91,6 +94,47 @@ class EventFormats(unittest.TestCase):
             m = emevd.EMEVD.read(d)
             m2 = emevd.EMEVD.read(m.write())
             self.assertEqual([e.key() for e in m.events], [e.key() for e in m2.events], f)
+
+
+class FindingVortexMods(unittest.TestCase):
+    """Where the mods are, with a made-up game folder, Vortex folder and settings file."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.game, self.moved, self.usual = (os.path.join(tmp.name, *p) for p in (
+            ("game",), ("other drive", "mods"),
+            ("appdata", "Vortex", "darksoulsremastered", "mods")))
+        for p in (self.game, self.moved, self.usual):
+            os.makedirs(p)
+        self.settings = os.path.join(tmp.name, "settings.json")
+        for p in (mock.patch.dict(os.environ, APPDATA=os.path.join(tmp.name, "appdata")),
+                  mock.patch.object(workspace, "SETTINGS_PATH", self.settings)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def found(self, saved="", staging=None):
+        with open(self.settings, "w", encoding="utf-8") as fh:
+            json.dump({"game_dir": self.game, "vortex_mods_dir": saved}, fh)
+        if staging:
+            with open(os.path.join(self.game, "vortex.deployment.json"), "w", encoding="utf-8") as fh:
+                json.dump({"stagingPath": staging, "files": []}, fh)
+        return workspace.load_settings()["vortex_mods_dir"]
+
+    def test_moved_folder_is_read_from_the_deployment(self):
+        self.assertEqual(self.found(staging=self.moved), self.moved)
+
+    def test_saved_folder_that_is_gone_is_looked_up_again(self):
+        self.assertEqual(self.found(saved=self.moved + " gone", staging=self.moved), self.moved)
+
+    def test_saved_folder_that_exists_is_kept(self):
+        self.assertEqual(self.found(saved=self.usual, staging=self.moved), self.usual)
+
+    def test_usual_place_without_a_deployment(self):
+        self.assertEqual(self.found(), self.usual)
+
+    def test_usual_place_when_the_deployment_is_out_of_date(self):
+        self.assertEqual(self.found(staging=self.moved + " gone"), self.usual)
 
 
 class LineMerge(unittest.TestCase):

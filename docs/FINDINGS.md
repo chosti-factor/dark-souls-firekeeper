@@ -552,6 +552,7 @@ when those are absent.
   "OSD" overlay title only shows with ReShade's FPS/clock window.
 - **Testing the compass:** play offline (advised).
 - **ReShade gamepad navigation:** it blocks mouse and keyboard from the game, but not XInput.
+- **Where Vortex keeps the mods:** its mod staging folder can be on any drive, so don't assume `%APPDATA%\Vortex\<game>\mods`. `vortex.deployment.json` in the game folder names it (`stagingPath`). After the folder was moved on 2026-12-29, Firekeeper found 0 mods; since 2026-12-31 it reads that file first, then the usual place, and looks again when a saved folder is gone (measured: all 7 mods found; `load_settings` and `autodetect` in `firekeeper/workspace.py`).
 - **Vortex top folders:** mod archives with a top folder make Vortex deploy into a game subfolder, where
   the files are silently inactive. Move the files up one level and deploy again.
   After every install, check the game folder for mod-named subfolders with links (old links dangle until
